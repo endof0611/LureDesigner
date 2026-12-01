@@ -22,6 +22,19 @@ test('inputs are cleared after a save (no double saves) and when another preset 
   expect(await page.inputValue('#calM')).toBe('');      // undo back to another preset: cleared
 });
 
+test('a measurement more than 5× off the prediction is refused as a likely unit slip', async ({ page }) => {
+  await page.evaluate(() => { localStorage.clear(); calib = { on: true, samples: [] }; applyPreset('etc', 'crank'); });
+  await openPanel(page);
+  await page.fill('#calD', '150');                     // centimetres typed into the metre field
+  await page.evaluate(() => calibAdd());
+  expect(await page.evaluate(() => calib.samples.length)).toBe(0);
+  expect(await page.textContent('#calibMsg')).toContain('단위를 확인하세요');
+  expect(await page.inputValue('#calD')).toBe('150');  // kept, to fix
+  await page.fill('#calD', '1.5');
+  await page.evaluate(() => calibAdd());
+  expect(await page.evaluate(() => calib.samples.length)).toBe(1);
+});
+
 test('a measured posture is signed only by the tail / head choice', async ({ page }) => {
   await page.evaluate(() => applyPreset('etc', 'jerk'));
   await openPanel(page);

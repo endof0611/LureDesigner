@@ -205,7 +205,7 @@
       </div>
     </div>
     <button class="btn" onclick="resetShape()">↺ <span class="btn-label">초기화</span></button>
-    <button class="btn" onclick="undoAction()">⌫ <span class="btn-label">실행취소</span></button>
+    <button class="btn" onclick="undoAction()" title="실행취소 (Ctrl+Z / ⌘Z)">⌫ <span class="btn-label">실행취소</span></button>
     <button class="btn" onclick="printLure()">🖨 <span class="btn-label">인쇄</span></button>
     <button class="btn btn-accent" onclick="exportSVG()">⬇ <span class="btn-label">SVG</span></button>
   </div>
@@ -852,6 +852,17 @@ function resetShape() { saveH(); applyPreset(currentPreset.cat, currentPreset.ke
 function setTool(t) { tool=t; document.querySelectorAll('.tool-btn').forEach(b=>b.classList.remove('active')); const e=document.getElementById('tool'+t.charAt(0).toUpperCase()+t.slice(1)); if(e)e.classList.add('active'); }
 
 function zoomAll(f) { viewZoom=Math.max(0.3,Math.min(8,viewZoom*f)); render(true); }
+// Zoom to z keeping the point under the screen position (x, y) of a view where it is (wheel, pinch). The X pan
+// is shared, so the other view zooms about the same length position; its height stays centred.
+function zoomAt(view, x, y, z) {
+  z=Math.max(0.3,Math.min(8,z)); if(z===viewZoom) return;
+  const e={clientX:x, clientY:y}, q=localPos(e,view), pos=getPos(e,view), o=viewOrigin(view);
+  const noseX=layoutNoseX!==null?layoutNoseX:Math.max(xRange(sidePts).mx,xRange(topPts).mx);
+  viewZoom=z;
+  sidePan.x=topPan.x=pos.x-q.x*z-o.w*0.65+noseX*z;
+  (view==='side'?sidePan:topPan).y=pos.y-q.y*z-o.h/2;
+  render(true);
+}
 // Zoom so the lure fills ~55% of the view width (nose sits at 65%) and ~60% of the shorter view height
 function fitZoom() {
   const s=document.getElementById('sideCont'), t=document.getElementById('topCont');
@@ -1309,8 +1320,7 @@ function setupEvents() {
       if(pIds.length===2 && pinchStart){
         const p0=pointers[pIds[0]], p1=pointers[pIds[1]];
         const d=Math.hypot(p0.x-p1.x,p0.y-p1.y);
-        viewZoom=Math.max(0.3,Math.min(8,pinchZoom*d/pinchStart));
-        render(true);
+        zoomAt(v, (p0.x+p1.x)/2, (p0.y+p1.y)/2, pinchZoom*d/pinchStart); // about the point between the fingers
       } else if(pIds.length<=1){
         onMove(e,v);
       }
@@ -1327,7 +1337,13 @@ function setupEvents() {
     // Capture lost without a pointerup (e.g. the window lost focus mid-drag): end what that pointer was doing
     svg.addEventListener('lostpointercapture', e=>{ if(pointers[e.pointerId]) release(e); });
 
-    svg.addEventListener('wheel', e=>{e.preventDefault(); viewZoom=Math.max(0.3,Math.min(8,viewZoom*(e.deltaY>0?0.92:1.08))); render(true);}, {passive:false});
+    // Zoom by how far the wheel or trackpad moved (lines / pages taken as pixels), at the pointer: a mouse-wheel
+    // notch (100 px) is 8 %, and a trackpad's stream of small steps zooms smoothly instead of 8 % per step
+    svg.addEventListener('wheel', e=>{
+      e.preventDefault();
+      const px=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1);
+      zoomAt(v, e.clientX, e.clientY, viewZoom*Math.exp(-px*0.000834));
+    }, {passive:false});
   });
   window.addEventListener('resize', ()=>render(true));
   document.addEventListener('click', e=>{
@@ -1340,7 +1356,13 @@ function setupEvents() {
     // reach the lure behind it (Delete / Backspace would remove a selected part the user can't see)
     const dlg=['animOverlay','exportOverlay'].find(id=>document.getElementById(id).style.display!=='none');
     if(dlg){ if(e.key==='Escape'){ if(dlg==='animOverlay') closeAnimation(); else closeExport(); } return; }
-    if(e.target.matches && e.target.matches('input,textarea,select')) return; // keys belong to the focused control
+    // A text-like field (calibration numbers, its select) keeps its own keys, Ctrl+Z included; a slider or
+    // checkbox has no undo of its own, so Ctrl / Cmd+Z and Esc still act on the design with one focused
+    const typing=e.target.matches && e.target.matches('textarea,select,input:not([type=range]):not([type=checkbox])');
+    if(typing) return;
+    if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && (e.key==='z'||e.key==='Z')){ e.preventDefault(); undoAction(); return; }
+    if(e.key==='Escape') { document.getElementById('syncMenu').style.display='none'; selectedPart=null; render(true); return; } // also closes the size-sync menu
+    if(e.target.matches && e.target.matches('input')) return; // other keys belong to the focused control
     if(e.key==='Delete'||e.key==='Backspace'){
       if(selectedPart){
         saveH();
@@ -1351,8 +1373,9 @@ function setupEvents() {
         e.preventDefault();
       }
     }
-    if(e.key==='Escape') { document.getElementById('syncMenu').style.display='none'; selectedPart=null; render(true); } // also closes the size-sync menu
   });
+  // Nothing is saved in the browser: leaving a modified design asks first ("(수정됨)", see isModified)
+  window.addEventListener('beforeunload', e=>{ if(isModified()){ e.preventDefault(); e.returnValue=''; } });
 }
 
 function toggleSyncMenu() {
@@ -2214,6 +2237,10 @@ function calibAdd(){
   if(r.wobble>0 && m.W>0) ratio.wobble=m.W/r.wobble;
   if(r.cast>0 && m.C>0) ratio.cast=m.C/r.cast;
   if(!Object.keys(ratio).length && !(m.M>0) && isNaN(m.P)){ msg('입력한 측정값이 없습니다.'); return; }
+  // A measurement more than 5× off the prediction is almost always a unit slip (cm typed as m, m/s as cm/s).
+  // Saved, it would scale that prediction for every design, so it is refused and the inputs are kept to fix
+  const off=Object.keys(ratio).filter(k=>!(ratio[k]>=0.2 && ratio[k]<=5));
+  if(off.length){ msg(off.map(k=>CAL_NAMES[k]+' ×'+ratio[k].toFixed(2)).join(', ')+': 예측과 5배 넘게 달라 저장하지 않았습니다. 단위를 확인하세요 (침강·부상 cm/s, 깊이 m, 워블 Hz, 비거리 m).'); return; }
   calib.samples.push({t:Date.now(), label:r.label, type:r.type, speed:r.speed, r:ratio,
     m:{M:m.M>0?m.M:null, P:isNaN(m.P)?null:m.P}, p:{M:r.M, pitch:r.pitch}});
   calibSave(); calibClear(); calcPhysics(); // cleared so a second click can't record the same measurement twice

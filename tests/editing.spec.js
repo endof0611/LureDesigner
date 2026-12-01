@@ -191,6 +191,41 @@ test('undo across preset switches keeps "(수정됨)" right', async ({ page }) =
   expect(r).toEqual([true, false, 'minnow', true, 'minnow', false]);
 });
 
+test('wheel and trackpad zoom by how far they move, about the pointer', async ({ page }) => {
+  const center = await page.evaluate(() => { const r = document.getElementById('sideSVG').getBoundingClientRect(); return { x: r.left + r.width * 0.3, y: r.top + r.height * 0.6 }; });
+  await page.mouse.move(center.x, center.y);
+  const under = () => page.evaluate(([x, y]) => localPos({ clientX: x, clientY: y }, 'side'), [center.x, center.y]);
+  const z0 = await page.evaluate(() => viewZoom), q0 = await under();
+  for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 2);           // a gentle trackpad swipe: 60 px in all
+  const z1 = await page.evaluate(() => viewZoom), q1 = await under();
+  expect(z1 / z0).toBeGreaterThan(0.9);                                 // about 5 %, not 8 % per event (was 12× out)
+  expect(z1 / z0).toBeLessThan(0.97);
+  expect(Math.hypot(q1.x - q0.x, q1.y - q0.y)).toBeLessThan(0.05);      // the point under the pointer stays put (mm)
+  await page.evaluate(() => resetView());
+  const z2 = await page.evaluate(() => viewZoom); await page.mouse.wheel(0, 100);  // one mouse-wheel notch
+  expect(await page.evaluate(() => viewZoom) / z2).toBeCloseTo(0.92, 2);
+});
+
+test('Ctrl / Cmd+Z undoes, also with a slider focused; a number field keeps its own', async ({ page }) => {
+  await page.evaluate(() => { document.querySelectorAll('.panel.collapsed').forEach(x => x.classList.remove('collapsed')); applyPreset('seabass', 'minnow'); undoStack = []; addPart('eye'); addPart('eye'); });
+  await page.keyboard.press('Control+z');
+  expect(await page.evaluate(() => eyes.length)).toBe(2);
+  await page.focus('#densitySlider'); await page.keyboard.press('Meta+z');
+  expect(await page.evaluate(() => eyes.length)).toBe(1);
+  await page.evaluate(() => { addPart('eye'); });
+  await page.click('#calM'); await page.keyboard.type('12'); await page.keyboard.press('Control+z');
+  expect(await page.evaluate(() => eyes.length)).toBe(2);               // the field's own undo, not the design's
+});
+
+test('leaving a modified design asks first; an unmodified one does not', async ({ page }) => {
+  const leave = () => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+  expect(await leave()).toBe(false);
+  await page.evaluate(() => addPart('eye'));
+  expect(await leave()).toBe(true);
+  await page.evaluate(() => undoAction());
+  expect(await leave()).toBe(false);
+});
+
 test('the add-weight button is off at the 8-weight limit', async ({ page }) => {
   const r = await page.evaluate(() => {
     applyPreset('biggame', 'aji'); for (let i = 0; i < 7; i++) addWeight();
