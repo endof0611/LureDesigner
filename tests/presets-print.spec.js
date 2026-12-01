@@ -116,6 +116,31 @@ test('SVG export: real size in mm, hairlines, well-formed for every preset', asy
   }
 });
 
+test('the saved SVG file is named by the design code', async ({ page }) => {
+  await page.evaluate(() => { applyPreset('biggame', 'popper'); exportSVG(); });
+  const code = await page.evaluate(() => designCode());
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button[onclick="dlSVG()"]')]);
+  expect(dl.suggestedFilename()).toBe(code.replace(/\//g, '_') + '.svg');
+  expect(dl.suggestedFilename()).toMatch(/^BG008_[A-Z]+_L165_/);
+});
+
+test('a weight sticking out of the outline stays inside its own view in the print and the SVG', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    applyPreset('seabass', 'minnow'); weights[0].d = weights[0].dp = 30; weights[0].g = weights[0].gp = 20; fitWeights(); syncWeightUI();
+    const M = 8, out = buildLureSVG(M, 0.3, 2), div = document.createElement('div');
+    div.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + out.w + ' ' + out.h + '" width="' + out.w + '" height="' + out.h + '">' + out.inner + '</svg>';
+    document.body.appendChild(div);
+    const svg = div.querySelector('svg'), top0 = svg.getBoundingClientRect().top;
+    const box = sel => [...svg.querySelectorAll(sel)].map(e => { const b = e.getBoundingClientRect(); return [b.top - top0, b.bottom - top0]; });
+    const res = { side: box('#side-view ellipse.weight'), top: box('#top-view ellipse.weight'), split: out.split, h: out.h, M, sticksOut: !!document.getElementById('weightOut').textContent };
+    div.remove();
+    return res;
+  });
+  expect(r.sticksOut).toBe(true);
+  for (const [y1, y2] of r.side) { expect(y1).toBeGreaterThanOrEqual(r.M - 0.01); expect(y2).toBeLessThan(r.split); }
+  for (const [y1, y2] of r.top) { expect(y1).toBeGreaterThan(r.split); expect(y2).toBeLessThanOrEqual(r.h - r.M + 0.01); }
+});
+
 test('design code text stays clear of the weights and the eyes', async ({ page }) => {
   const res = await page.evaluate(() => {
     const out = [];

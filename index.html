@@ -227,9 +227,9 @@
         <input type="range" min="40" max="266" value="130" id="lenSlider" oninput="scaleLengthAll(this.value)" onchange="fitIfClipped()"></div>
       <div class="control-row"><span class="control-label">비율 유지 (높이·폭·무게)</span><label class="toggle"><input type="checkbox" id="propToggle" onchange="onCheck('prop',this)"><span class="toggle-slider"></span></label></div>
       <div class="slider-group"><div class="slider-header"><span class="control-label">측면 높이 (mm)</span><span class="slider-value" id="sideHVal">44</span></div>
-        <input type="range" min="8" max="80" value="44" id="sideHSlider" oninput="scaleSideHeight(this.value)"></div>
+        <input type="range" min="8" max="80" value="44" id="sideHSlider" oninput="scaleSideHeight(this.value)" onchange="fitIfClipped()"></div>
       <div class="slider-group"><div class="slider-header"><span class="control-label">상면 너비 (mm)</span><span class="slider-value" id="topWVal">24</span></div>
-        <input type="range" min="6" max="60" value="24" id="topWSlider" oninput="scaleTopWidth(this.value)"></div>
+        <input type="range" min="6" max="60" value="24" id="topWSlider" oninput="scaleTopWidth(this.value)" onchange="fitIfClipped()"></div>
       <div id="sizeInfo" class="size-info">130 × 44 × 24 mm</div>
       <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
         <div style="flex:1">
@@ -846,8 +846,8 @@ function undoAction() {
   afterStateReplaced();
   if(presetChanged){ resetView(); calibClear(); }
 }
-// Back to the selected preset
-function resetShape() { saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
+// Back to the selected preset. Already as loaded: nothing to reset, so no undo step (just fit the view again)
+function resetShape() { if(!isModified()){ resetView(); return; } saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
 
 function setTool(t) { tool=t; document.querySelectorAll('.tool-btn').forEach(b=>b.classList.remove('active')); const e=document.getElementById('tool'+t.charAt(0).toUpperCase()+t.slice(1)); if(e)e.classList.add('active'); }
 
@@ -949,11 +949,13 @@ function scaleLengthAll(v) {
   } else updateSizeInfo();
   render();
 }
-// After a size slider is released: refit the view if the lure no longer fits
+// After a size slider (length, height, width) is released: refit the view if the lure no longer fits in either view
 function fitIfClipped() {
-  const s=document.getElementById('sideCont'), o=viewOrigin('side'), x=xRange(sidePts), y=yRange(sidePts);
-  const left=o.cx+x.mn*viewZoom, top=o.cy+y.mn*viewZoom, bottom=o.cy+y.mx*viewZoom;
-  if(left<10||top<10||bottom>s.clientHeight-10) resetView();
+  const clipped=['side','top'].some(v=>{
+    const c=document.getElementById(v+'Cont'), o=viewOrigin(v), x=xRange(viewPts(v)), y=yRange(viewPts(v));
+    return o.cx+x.mn*viewZoom<10 || o.cy+y.mn*viewZoom<10 || o.cy+y.mx*viewZoom>c.clientHeight-10;
+  });
+  if(clipped) resetView();
 }
 
 function scaleSideHeight(v) {
@@ -1018,6 +1020,7 @@ function syncSlidersFromPoints() {
   const set=(id,v)=>{v=Math.round(v);const s=document.getElementById(id+'Slider');fitRange(s,v);s.value=v;document.getElementById(id+'Val').textContent=v;};
   set('len',L); set('sideH',H); set('topW',W);
   document.getElementById('sizeInfo').textContent=[L,H,W].map(Math.round).join(' × ')+' mm';
+  drawSection(); // the cross-section preview is drawn at the height : width ratio, which a drag may have changed
 }
 
 // === PARTS MANAGEMENT ===
@@ -1360,12 +1363,16 @@ function setupEvents() {
     // checkbox has no undo of its own, so Ctrl / Cmd+Z and Esc still act on the design with one focused
     const typing=e.target.matches && e.target.matches('textarea,select,input:not([type=range]):not([type=checkbox])');
     if(typing) return;
-    if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && (e.key==='z'||e.key==='Z')){ e.preventDefault(); undoAction(); return; }
+    // A drag on the canvas still under way is finished first, so the undo or the deletion applies to the
+    // finished edit: mid-drag the undo swapped the lure out from under the drag (which went on into the
+    // restored lure, unrecorded, or threw on a point or part that was no longer there)
+    const endCanvasDrag=()=>{ if(dragType!==null||isPan) onUp(); };
+    if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && (e.key==='z'||e.key==='Z')){ e.preventDefault(); endCanvasDrag(); undoAction(); return; }
     if(e.key==='Escape') { document.getElementById('syncMenu').style.display='none'; selectedPart=null; render(true); return; } // also closes the size-sync menu
     if(e.target.matches && e.target.matches('input')) return; // other keys belong to the focused control
     if(e.key==='Delete'||e.key==='Backspace'){
       if(selectedPart){
-        saveH();
+        endCanvasDrag(); saveH();
         if(selectedPart.type==='eye') eyes.splice(selectedPart.idx,1);
         else if(selectedPart.type==='hook') hooks.splice(selectedPart.idx,1);
         else if(selectedPart.type==='lineEye') lineEyes.splice(selectedPart.idx,1);
@@ -1582,13 +1589,17 @@ function buildLureSVG(M, sw, MX=M) {
     lipEl='\n    <path d="'+g.d+'" fill="#c8dcf0" fill-opacity="0.3" stroke="'+SC+'" stroke-width="1" opacity="0.7"/>';
   }
   let wSide='', wTop='';
-  const sideF=flattenSmooth(sidePts,SM,12);
+  const sideF=flattenSmooth(sidePts,SM,12), topExtent=topPts.slice();
   weights.forEach(w=>{
     const wp=weightPlacement(sideF,w), sz=weightShape(w);
     const el=(y,ry)=>'\n    <ellipse class="weight" cx="'+r2(wp.x)+'" cy="'+r2(y)+'" rx="'+r2(sz.rx)+'" ry="'+r2(ry)+'" fill="none" stroke="#475569" stroke-width="0.5" stroke-dasharray="2,1"/>';
     wSide+=el(wp.z,sz.ry); wTop+=el(0,sz.ry);
+    // A weight may stick out of the outline: the drawing's extent includes it, or it ran into the other view
+    // or past the page's drawing area
+    sideExtent.push({x:wp.x-sz.rx,y:wp.z-sz.ry},{x:wp.x+sz.rx,y:wp.z+sz.ry});
+    topExtent.push({x:wp.x-sz.rx,y:-sz.ry},{x:wp.x+sz.rx,y:sz.ry});
   });
-  const sb=bbox(sideExtent), tb=bbox(topPts);
+  const sb=bbox(sideExtent), tb=bbox(topExtent);
   // One X origin for both views so nose and tail line up vertically, as in the editor
   const x1=Math.min(sb.x1,tb.x1), w=r2(Math.max(sb.x1+sb.w,tb.x1+tb.w)-x1+MX*2), h=r2(sb.h+tb.h+GAP+M*2);
   const body=pts=>'<path d="'+smoothPath(pts,SM)+'" fill="'+FC+'" stroke="'+SC+'" stroke-width="'+sw+'"/>';
@@ -1649,10 +1660,12 @@ function designCodeMarkup(code, sideF) {
 function hairline(s) { return s.replace(/stroke-width="([\d.]+)"/g,(m,v)=>'stroke-width="'+Math.min(+v,0.3)+'"'); }
 // Real size, as in the print: 1 unit = 1 mm. Without units the width and height would be read as px, and
 // vector editors would import the lure at a quarter to a third of its size.
+let exportName='lure'; // file name of the exported drawing: its design code
 function exportSVG() {
-  const {w,h,inner}=buildLureSVG(20,0.3);
+  const {w,h,inner,code}=buildLureSVG(20,0.3);
   const out='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'mm" height="'+h+'mm" viewBox="0 0 '+w+' '+h+'">\n'+hairline(inner)+'\n</svg>';
   document.getElementById('exportContent').value=out;
+  exportName=code?code.replace(/\//g,'_'):'lure'; // MN001/F/L125/... → MN001_F_L125_...
   document.getElementById('exportOverlay').style.display='flex';
 }
 
@@ -1711,7 +1724,7 @@ function copyExport(btn) {
 function dlSVG(){
   const url=URL.createObjectURL(new Blob([document.getElementById('exportContent').value],{type:'image/svg+xml'}));
   const a=document.createElement('a');
-  a.href=url; a.download='minnow-lure.svg'; a.click();
+  a.href=url; a.download=exportName+'.svg'; a.click(); // named by the design, not one name for every lure
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
@@ -2695,9 +2708,10 @@ function newSim(a,tech,live,opt){
   const dpw=Math.min(1.5,Math.pow(opt.power,0.7));
   const reach={jerk:a.diveDepth*dpw, sweep:(a.sweepDepth??a.diveDepth)*dpw, twitch:a.twitchDepth*dpw, liftfall:a.bottom}[tech]??(a.surface?0:a.runDepth);
   const shown=Math.min(3,Math.max(0.8,Math.max(reach,a.startDepth)*1.3+0.2)); // metres shown below the surface
-  // nose: how far ahead of the lure's position its head is drawn, in metres of the water (the lure is drawn
-  // enlarged, at animLureScale() px per mm against PX_M px per m), so rings and splashes start at the head
-  return {live, shown, nose:xRange(sidePts).mx*animLureScale()/PX_M, t:0, x:0, lat:0, d:a.startDepth, v:0, vd:0, head:0, yaw:0,
+  // nose: how far ahead of the lure's position (its centre of gravity) its head is drawn, in metres of the water
+  // (the lure is drawn enlarged, at animLureScale() px per mm against PX_M px per m), so rings and splashes
+  // start at the head
+  return {live, shown, nose:(xRange(sidePts).mx-animPivot().x)*animLureScale()/PX_M, t:0, x:0, lat:0, d:a.startDepth, v:0, vd:0, head:0, yaw:0,
     pitch:a.restPitch, pv:0, roll:0, ph:0, hz:0, phase:'go', phaseT:0, n:0, k:-1, maxD:a.startDepth, peakV:0,
     hist:[], splash:[], bubbles:[], rings:[], gh:[], ghT:0, ser:[], serT:0, bubAcc:0};
 }
@@ -2719,6 +2733,11 @@ function animLoop(ts){
 
 // Drawing scale of the lure in the preview (px per mm): life size would be a few pixels, so it is enlarged
 function animLureScale(){ return Math.min(0.7,140/lastPhys.L); }
+// The point of the lure that sits at its position in the water, and that it turns about: its centre of gravity
+// (body mm). Not the outline's coordinate origin: that is mid-length for a preset, but the length is scaled from
+// the nose, so after a resize it lay anywhere (behind the tail of a shortened lure, which was then drawn ahead of
+// its own trail and swung about a point outside it)
+function animPivot(){ return lastPhys.cg; }
 // Where the head is drawn right now, in water coordinates: ahead along the length (shortened by pitch and
 // yaw, as the drawing is) and to the side by the yaw
 function animHeadAt(s,k){
@@ -2884,7 +2903,7 @@ function drawPane(ctx,s,side,y0,ch){
   const cw=ANIM_W, ph=lastPhys, a=ph.act, rad=Math.PI/180, refOk=animRefOk();
   ctx.save(); ctx.beginPath(); ctx.rect(0,y0,cw,ch); ctx.clip(); ctx.translate(0,y0);
   const X0=cw*0.5, sc=animLureScale(), toX=x=>X0+(x-s.x)*PX_M, DPX=(ch-WATER_Y-24)/s.shown;
-  const noseR=xRange(sidePts).mx*sc;
+  const pv=animPivot(), oz=side?pv.z:0, noseR=(xRange(sidePts).mx-pv.x)*sc; // body coordinates are drawn from the pivot
   const yOf=h=>side?WATER_Y+h.d*DPX:Math.max(30,Math.min(ch-30,ch/2+h.lat*LAT_PX));
   ctx.font="12px "+MONO;
   if(side){
@@ -2947,7 +2966,7 @@ function drawPane(ctx,s,side,y0,ch){
     if(side){ ang=P.pitch*rad; sx=Math.max(0.3,Math.cos(P.yaw*rad)); sy=1-0.25*Math.abs(Math.sin(P.roll*rad)); }
     else { ang=P.yaw*rad; sx=1; sy=0.45+0.55*Math.abs(Math.cos(P.roll*rad)); }
     ctx.save(); ctx.globalAlpha=alpha*(side?1:Math.max(0.35,1-P.d*0.35)); // deeper = fainter from above
-    ctx.translate(x,y); ctx.rotate(ang); ctx.scale(sx,sy);
+    ctx.translate(x,y); ctx.rotate(ang); ctx.scale(sx,sy); ctx.translate(-pv.x*sc,-oz*sc);
     if(side) drawLureSide(ctx,ph,sc); else drawLureTop(ctx,ph,sc);
     ctx.restore();
     return {x,y,ang,sx,sy};
@@ -2957,14 +2976,14 @@ function drawPane(ctx,s,side,y0,ch){
   const T=lureAt(s,1);
   // Surface wake arcs in the top view
   if(!side && s.d<0.02 && s.v>0.05){ // at the head, facing where it heads
-    const hr=xRange(topPts).mx*sc, hx=T.x+Math.cos(T.ang)*hr, hy=T.y+Math.sin(T.ang)*hr;
+    const hr=(xRange(topPts).mx-pv.x)*sc, hx=T.x+Math.cos(T.ang)*hr, hy=T.y+Math.sin(T.ang)*hr;
     ctx.strokeStyle='rgba(255,255,255,0.25)'; ctx.lineWidth=1;
     for(let k=1;k<=3;k++){ ctx.beginPath(); ctx.arc(hx, hy, 6*k+(s.t*20%6), T.ang-Math.PI/3, T.ang+Math.PI/3); ctx.stroke(); }
   }
   // Centre of gravity (G) and buoyancy (B), plus the vertical through G (side view)
   if(animShowCG){
     const loc=(lx,lz)=>({x:T.x+lx*T.sx*Math.cos(T.ang)-lz*T.sy*Math.sin(T.ang), y:T.y+lx*T.sx*Math.sin(T.ang)+lz*T.sy*Math.cos(T.ang)});
-    const G=loc(ph.cg.x*sc, side?ph.cg.z*sc:0), B=loc(ph.cb.x*sc, side?ph.cb.z*sc:0);
+    const G=loc((ph.cg.x-pv.x)*sc, side?(ph.cg.z-oz)*sc:0), B=loc((ph.cb.x-pv.x)*sc, side?(ph.cb.z-oz)*sc:0);
     if(side){ ctx.strokeStyle='rgba(239,68,68,0.8)'; ctx.lineWidth=1.3; ctx.setLineDash([4,3]); ctx.beginPath(); ctx.moveTo(G.x,G.y-ph.H*sc-14); ctx.lineTo(G.x,G.y+ph.H*sc+14); ctx.stroke(); ctx.setLineDash([]); }
     ctx.font="bold 14px "+MONO; ctx.textAlign='left';
     ctx.beginPath(); ctx.arc(B.x,B.y,6,0,Math.PI*2); ctx.fillStyle='#3b82f6'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.stroke();

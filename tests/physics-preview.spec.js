@@ -65,7 +65,7 @@ test('the saved reference keeps running next to the preview (past 24 s, after a 
 
 test('preview drawing: rings and splashes at the head, lip and eye at their real sizes', async ({ page }) => {
   const r = await page.evaluate(() => {
-    const head = s => 340 + Math.cos(s.pitch * Math.PI / 180) * Math.max(0.3, Math.cos(s.yaw * Math.PI / 180)) * xRange(sidePts).mx * animLureScale();
+    const head = s => 340 + Math.cos(s.pitch * Math.PI / 180) * Math.max(0.3, Math.cos(s.yaw * Math.PI / 180)) * (xRange(sidePts).mx - lastPhys.cg.x) * animLureScale();
     applyPreset('etc', 'walker'); toggleAnimation(); setAnimTech('walk'); animPause(); animReset();
     let g = 0; do { animStep(sim, lastPhys.act, animTech, 1 / 120, animOpt); } while (!(sim.rings.length && sim.rings[sim.rings.length - 1].age <= 1 / 120 + 1e-9 && sim.t > 1) && ++g < 5000);
     const ring = Math.abs(340 + (sim.rings[sim.rings.length - 1].x - sim.x) * 160 - head(sim)); closeAnimation();
@@ -82,6 +82,28 @@ test('preview drawing: rings and splashes at the head, lip and eye at their real
   expect(r.splash).toBeLessThan(4);
   expect(r.lip).toBeCloseTo(1, 2);
   expect(r.eye).toBeCloseTo(1, 5);
+});
+
+test('preview: the lure sits on its position and turns about its centre of gravity, also after a resize', async ({ page }) => {
+  // The body's fill at the lure's position in the water, level and pitched, at the preset length and after
+  // scaling it from the nose (the outline's origin then lies behind the tail of the short lure)
+  const r = await page.evaluate(() => {
+    const out = [];
+    for (const len of [null, 45, 266]) {
+      applyPreset('seabass', 'minnow'); if (len) scaleLengthAll(len);
+      toggleAnimation(); animPause();
+      for (const pitch of [0, 35]) {
+        Object.assign(sim, { d: 0.5, pitch, yaw: 0, roll: 0, gh: [], hist: [], bubbles: [], rings: [], splash: [] });
+        drawAnimation();
+        const k = devicePixelRatio, y = WATER_Y + 0.5 * (animH - WATER_Y - 24) / sim.shown;
+        const px = animCtx.getImageData(Math.round(ANIM_W / 2 * k), Math.round(y * k), 1, 1).data;
+        out.push((len || 125) + 'mm ' + pitch + '°: ' + (px[0] > 240 && px[1] > 240 && px[2] > 240 ? 'body' : 'water'));
+      }
+      closeAnimation();
+    }
+    return out;
+  });
+  expect(r).toEqual(['125mm 0°: body', '125mm 35°: body', '45mm 0°: body', '45mm 35°: body', '266mm 0°: body', '266mm 35°: body']);
 });
 
 test('the recommendation does not change once applied', async ({ page }) => {
