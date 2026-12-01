@@ -168,15 +168,17 @@ test('"(수정됨)" follows the lure, not the edits', async ({ page }) => {
   expect(await page.evaluate(() => [weights[0].pos, undoStack.length, document.getElementById('weightNote').textContent.includes('멈춤')])).toEqual([pos, 0, true]);
 });
 
-test('clicking the loaded preset: nothing when unchanged, a reset (with undo) after edits', async ({ page }) => {
-  await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; });
-  await page.evaluate(() => document.querySelector('.preset-btn.active').click());
-  expect(await page.evaluate(() => [undoStack.length, isModified()])).toEqual([0, false]);
-  await page.evaluate(() => { addPart('eye'); });
-  expect(await page.evaluate(() => isModified())).toBe(true);
-  await page.evaluate(() => document.querySelector('.preset-btn.active').click());
-  expect(await page.evaluate(() => [undoStack.length, isModified(), eyes.length])).toEqual([2, false, 1]);
-});
+for (const [what, button] of [['the loaded preset', '.preset-btn.active'], ['"초기화"', 'button[onclick="resetShape()"]']]) {
+  test(`clicking ${what}: nothing when unchanged, a reset (with undo) after edits`, async ({ page }) => {
+    await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; });
+    await page.evaluate(b => document.querySelector(b).click(), button);
+    expect(await page.evaluate(() => [undoStack.length, isModified()])).toEqual([0, false]);
+    await page.evaluate(() => { addPart('eye'); });
+    expect(await page.evaluate(() => isModified())).toBe(true);
+    await page.evaluate(b => document.querySelector(b).click(), button);
+    expect(await page.evaluate(() => [undoStack.length, isModified(), eyes.length])).toEqual([2, false, 1]);
+  });
+}
 
 test('undo across preset switches keeps "(수정됨)" right', async ({ page }) => {
   const r = await page.evaluate(() => {
@@ -215,6 +217,69 @@ test('Ctrl / Cmd+Z undoes, also with a slider focused; a number field keeps its 
   await page.evaluate(() => { addPart('eye'); });
   await page.click('#calM'); await page.keyboard.type('12'); await page.keyboard.press('Control+z');
   expect(await page.evaluate(() => eyes.length)).toBe(2);               // the field's own undo, not the design's
+});
+
+test('Ctrl+Z during a drag finishes the drag, then undoes it', async ({ page }) => {
+  // The step before has fewer points than the lure being dragged (crank: 26 side points)
+  await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; changePts('side', 10); });
+  const minnow10 = await state(page);
+  await page.evaluate(() => loadPreset('etc', 'crank')); await frames(page);
+  let a = await pointOf(page, 'side', 20);
+  await page.mouse.move(a.x, a.y); await page.mouse.down();
+  await page.keyboard.press('Control+z');                              // before the point has moved
+  await page.mouse.move(a.x + 30, a.y + 20, { steps: 3 }); await page.mouse.up(); await frames(page);
+  expect(await state(page)).toBe(minnow10);                            // back to the 10-point minnow, and the drag is over
+  // after it has moved: the moved point is undone, and moving on edits nothing
+  const before = await state(page), steps = await page.evaluate(() => undoStack.length);
+  a = await pointOf(page, 'side', 5);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 20, a.y + 10, { steps: 3 });
+  await page.keyboard.press('Control+z');
+  await page.mouse.move(a.x + 40, a.y + 20, { steps: 3 }); await page.mouse.up(); await frames(page);
+  expect([await state(page), await page.evaluate(() => [undoStack.length, isModified()])]).toEqual([before, [steps, true]]);
+});
+
+test('Delete during a part drag finishes the move, then removes the part (both undoable)', async ({ page }) => {
+  await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; addPart('eye'); undoStack = []; });
+  await frames(page);
+  const start = await page.evaluate(() => JSON.stringify(eyes)), a = await eyeXY(page);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 15, a.y, { steps: 3 });
+  const moved = await page.evaluate(() => JSON.stringify(eyes)), other = await page.evaluate(() => JSON.stringify(eyes[1]));
+  await page.keyboard.press('Delete');
+  await page.mouse.move(a.x + 30, a.y, { steps: 3 }); await page.mouse.up(); await frames(page);
+  // the other eye stays where it was (the drag must not carry on with it)
+  expect(await page.evaluate(() => [eyes.length, JSON.stringify(eyes[0]), undoStack.length])).toEqual([1, other, 2]);
+  await page.evaluate(() => undoAction());
+  expect(await page.evaluate(() => JSON.stringify(eyes))).toBe(moved);
+  await page.evaluate(() => undoAction());
+  expect(await page.evaluate(() => JSON.stringify(eyes))).toBe(start);
+});
+
+test('the height and width sliders refit the view when the lure no longer fits', async ({ page }) => {
+  const fits = view => page.evaluate(view => {
+    const c = document.getElementById(view + 'Cont'), o = viewOrigin(view), y = yRange(viewPts(view));
+    return o.cy + y.mn * viewZoom >= 10 && o.cy + y.mx * viewZoom <= c.clientHeight - 10;
+  }, view);
+  await page.evaluate(() => applyPreset('seabass', 'minnow'));
+  await slide(page, 'sideHSlider', 80, true); await frames(page);
+  expect(await fits('side')).toBe(true);
+  await page.evaluate(() => applyPreset('seabass', 'minnow'));
+  await page.evaluate(() => { topPan.y = 100; render(true); });  // only the top view near its edge
+  await slide(page, 'topWSlider', 60, true); await frames(page);
+  expect(await fits('top')).toBe(true);
+});
+
+test('the cross-section preview follows a point drag that changes the height : width ratio', async ({ page }) => {
+  await page.evaluate(() => applyPreset('seabass', 'minnow'));
+  const a = await pointOf(page, 'top', 6);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x, a.y - 60, { steps: 4 }); await page.mouse.up();
+  await frames(page);
+  const r = await page.evaluate(() => {
+    const p = document.querySelector('#sectPreview polygon').getAttribute('points').split(' ').map(s => s.split(',').map(Number));
+    const [, H, W] = lureSize();
+    return { shown: Math.max(...p.map(q => q[0])) / Math.max(...p.map(q => q[1])), lure: W / H };
+  });
+  expect(r.lure).toBeGreaterThan(1.5);                                 // the drag made it wider than high
+  expect(r.shown).toBeCloseTo(r.lure, 1);
 });
 
 test('leaving a modified design asks first; an unmodified one does not', async ({ page }) => {
