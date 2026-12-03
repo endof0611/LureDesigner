@@ -1,5 +1,5 @@
 // Physics, recommendations and the action preview
-const { test, expect } = require('./helpers');
+const { test, expect, frames, slide } = require('./helpers');
 
 test('every preset, buoyancy and technique: the preview simulation stays finite and keeps cycling', async ({ page }) => {
   const bad = await page.evaluate(() => {
@@ -148,4 +148,37 @@ test('rest posture changes smoothly as the weight moves along every preset', asy
     return out;
   });
   expect(bad).toEqual([]);
+});
+
+test('rest posture: B straight above G at the solved pitch, in a bounded number of waterline evaluations', async ({ page }) => {
+  const r = await page.evaluate(() => Object.entries(PRESETS).flatMap(([c, v]) => Object.keys(v.items).map(k => {
+    applyPreset(c, k); calcPhysics();
+    // count the cross-section evaluations of one physics run (all of them are in the rest-posture solver)
+    const sect = sectionProfile(), seg = sect.seg; let n = 0; sect.seg = t => { n++; return seg(t); };
+    try { calcPhysics(); } finally { sect.seg = seg; }
+    const th = lastPhys.pitch * Math.PI / 180, cg = lastPhys.cg, cb = lastPhys.cb;
+    return { name: v.items[k].name, evals: n, offset: Math.abs((cb.x - cg.x) * Math.cos(th) - (cb.z - cg.z) * Math.sin(th)) };
+  })));
+  for (const x of r) {
+    expect(x.offset, x.name).toBeLessThan(1e-4);   // mm: no turning moment left
+    expect(x.evals, x.name).toBeLessThan(42000);   // floating lures took 48 000-60 000 before the faster root finding
+  }
+});
+
+test('a physics-only slider redoes the physics without redrawing the views; a drawn value or shown G / B redraws them', async ({ page }) => {
+  await page.evaluate(() => { applyPreset('seabass', 'minnow'); window.views = 0; const rv = renderView; window.renderView = v => { views++; rv(v); }; });
+  const drag = async (id, v) => {
+    await page.evaluate(() => { views = 0; }); await slide(page, id, v); await frames(page);
+    return page.evaluate(() => ({ views, weight: document.getElementById('phWeight').textContent, status: document.getElementById('statusInfo').textContent.split(' | ')[0] }));
+  };
+  const w0 = await page.textContent('#phWeight');
+  const a = await drag('densitySlider', 0.8);
+  expect(a.views).toBe(0);
+  expect(a.weight).not.toBe(w0);                    // the physics did follow
+  expect(a.status).toBe('MN001 (수정됨)');          // and the status line
+  expect((await drag('speedSlider', 5)).views).toBe(0);
+  expect((await drag('hookWeightSlider', 4)).views).toBe(0);
+  expect((await drag('eyeSizeSlider', 6)).views).toBe(2);
+  await page.evaluate(() => { document.getElementById('cgToggle').click(); }); await frames(page);
+  expect((await drag('densitySlider', 0.6)).views).toBe(2);   // the G / B markers follow the physics
 });

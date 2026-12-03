@@ -323,7 +323,7 @@
       <div class="panel-title" onclick="this.parentElement.classList.toggle('collapsed')">📊 액션 예측</div>
       <div class="panel-body">
       <div class="slider-group"><div class="slider-header"><span class="control-label">리트리브 속도</span><span class="slider-value" id="speedVal">보통</span></div>
-        <input type="range" min="1" max="5" value="3" id="speedSlider" oninput="setSpeed(this.value);render()"></div>
+        <input type="range" min="1" max="5" value="3" id="speedSlider" oninput="setSpeed(this.value);renderPhysics()"></div>
       <div id="physicsOutput" style="font-size:11px;line-height:1.8">
         <div class="control-row"><span>부력 상태</span><span id="phBuoyancy" style="color:var(--accent);font-weight:600">-</span></div>
         <div class="control-row"><span>정지 자세</span><span id="phPosture" style="color:var(--accent)">-</span></div>
@@ -392,7 +392,7 @@
         <div class="view-canvas" id="topCont"><svg id="topSVG" xmlns="http://www.w3.org/2000/svg"></svg></div>
       </div>
     </div>
-    <div class="status-bar"><span id="statusCoords">X: 0 Y: 0</span><span id="statusInfo">립리스 미노우 | 측면: 24pt | 상면: 24pt</span></div>
+    <div class="status-bar"><span id="statusCoords">X: 0 Y: 0</span><span id="statusInfo"></span></div>
   </div>
 </div>
 
@@ -620,13 +620,14 @@ const design={};
 // Slider settings: id → label format. 'widen': a value the physics reads (masses, lip length) is kept as set,
 // even past its slider's range, and the slider widens to show it (fitRange). The others are held to their
 // slider's range: the eye and hook-eye ring sizes only draw the parts, which also keeps the drawing of every
-// preset at 266 mm on A4.
+// preset at 266 mm on A4. 'drawn': the value changes the drawing in the views (the others only the physics, so
+// a drag of their slider doesn't redraw the views).
 const CTL={
   density:{fmt:v=>(+v).toFixed(2)}, hookWeight:{fmt:v=>v, widen:true}, coat:{fmt:v=>v, widen:true}, hardware:{fmt:v=>v, widen:true},
   sectN:{fmt:v=>+v<=2.05?'타원':+v>=5?'각진 '+(+v).toFixed(1):'둥근 사각 '+(+v).toFixed(1)},
   sectE:{fmt:v=>Math.abs(v)<0.025?'대칭':(+v>0?'배 넓음 ':'등 넓음 ')+Math.abs(v).toFixed(2)},
-  lipLen:{fmt:v=>v, widen:true}, lipAng:{fmt:v=>v+'°'}, eyeSize:{fmt:v=>v}, hookSize:{fmt:v=>v},
-  smooth:{fmt:v=>(v/100).toFixed(2)}};
+  lipLen:{fmt:v=>v, widen:true, drawn:true}, lipAng:{fmt:v=>v+'°', drawn:true}, eyeSize:{fmt:v=>v, drawn:true}, hookSize:{fmt:v=>v, drawn:true},
+  smooth:{fmt:v=>(v/100).toFixed(2), drawn:true}};
 // Checkbox settings: design key → checkbox id
 const CHECKS={lip:'lipToggle', symSide:'symSide', symTop:'symTop', prop:'propToggle'};
 // Show design[id] on its slider and label
@@ -649,7 +650,7 @@ function onCtlInput(id, el) {
   design[id]=+el.value; document.getElementById(id+'Val').textContent=CTL[id].fmt(design[id]);
   if(id==='smooth'){ SM=design.smooth/100; syncSlidersFromPoints(); }
   if(id==='sectN'||id==='sectE') drawSection();
-  render();
+  if(CTL[id].drawn) render(); else renderPhysics();
 }
 // The user flipped a design checkbox
 function onCheck(key, el) {
@@ -826,12 +827,10 @@ function saveH() { pushH(snapH()); }
 // A canvas drag records its undo step (taken on pointer down) only once something actually moves
 function dragEdited() { if(pendingH){ pushH(pendingH); pendingH=null; } dragMoved=true; }
 // One undo step per continuous slider drag instead of one per input event
-// Returns true when a new step was saved
 function saveHGrouped(key) {
-  const now=Date.now(), fresh=key!==lastSaveKey||now-lastSaveT>800;
-  if(fresh) saveH();
+  const now=Date.now();
+  if(key!==lastSaveKey||now-lastSaveT>800) saveH();
   lastSaveKey=key; lastSaveT=now;
-  return fresh;
 }
 function afterStateReplaced() {
   selectedPart=null; lastSaveKey=null; lenBase=null; // the next slider drag starts a fresh undo group / scaling base (undo, preset)
@@ -998,9 +997,8 @@ function forceSyncLength() {
 function matchXRange(view, ref) {
   const r=xRange(viewPts(ref)), v=xRange(viewPts(view));
   const refLen=r.mx-r.mn, len=v.mx-v.mn;
-  if(refLen<1||len<1) return false;
+  if(refLen<1||len<1) return;
   mapX(view,x=>r.mx+(x-v.mx)*refLen/len);
-  return true;
 }
 // Scale one view's X range to the other's, nose aligned. Editing keeps both lengths equal, so this usually
 // has nothing to do: then it records no undo step and doesn't mark the preset modified.
@@ -1140,26 +1138,33 @@ function partsMarkup(cx, cy, zoom, interactive) {
 
 // === RENDER ===
 // Batched to one paint per frame. viewOnly=true (zoom/pan/parts) skips the physics recalculation.
-let renderPending=false, physPending=false, inRender=false;
+let renderPending=false, physPending=false, viewPending=false, inRender=false;
 function render(viewOnly) {
   if(viewOnly!==true) physPending=true;
-  if(renderPending) return;
-  renderPending=true;
-  requestAnimationFrame(doRender);
+  viewPending=true;
+  scheduleRender();
 }
+// A change that moves no outline, part or weight (density, masses, section shape, retrieve speed): only the
+// physics is redone. The two views are redrawn only for what follows the physics: the G / B markers when
+// shown, or a weight the refit changed.
+function renderPhysics() { physPending=true; if(viewSet.showCG) viewPending=true; scheduleRender(); }
+function scheduleRender() { if(renderPending) return; renderPending=true; requestAnimationFrame(doRender); }
 function doRender() {
   renderPending=false;
   applySym();
   // Physics first (the CG/CB markers use it); skipped while dragging, onUp re-renders
   // A failure in the physics or its panels is logged but must not stop the views from being drawn
-  if(physPending && dragView===null){ physPending=false; fitWeights(); syncWeightUI(); inRender=true; try{ calcPhysics(); }catch(err){ console.error(err); } finally{ inRender=false; } }
-  renderView('side');
-  renderView('top');
-  // Live size of the drawn outline in each view
-  const [L,H,W]=lureSize();
-  document.getElementById('sideDim').textContent='길이 '+L.toFixed(1)+' mm · 최대 높이 '+H.toFixed(1)+' mm';
-  document.getElementById('topDim').textContent='길이 '+L.toFixed(1)+' mm · 최대 폭 '+W.toFixed(1)+' mm';
-  const ss=symOn('side'), st=symOn('top');
+  if(physPending && dragView===null){ physPending=false; if(fitWeights()) viewPending=true; syncWeightUI(); inRender=true; try{ calcPhysics(); }catch(err){ console.error(err); } finally{ inRender=false; } }
+  if(viewPending){
+    viewPending=false;
+    renderView('side');
+    renderView('top');
+    // Live size of the drawn outline in each view
+    const [L,H,W]=lureSize();
+    document.getElementById('sideDim').textContent='길이 '+L.toFixed(1)+' mm · 최대 높이 '+H.toFixed(1)+' mm';
+    document.getElementById('topDim').textContent='길이 '+L.toFixed(1)+' mm · 최대 폭 '+W.toFixed(1)+' mm';
+  }
+  const ss=symOn('side'), st=symOn('top'); // the status line also shows "(수정됨)", which any change may toggle
   document.getElementById('statusInfo').textContent=presetName()+' | 측면: '+sidePts.length+'pt'+(ss?' (대칭)':'')+' | 상면: '+topPts.length+'pt'+(st?' (대칭)':'');
 }
 
@@ -1187,7 +1192,6 @@ function renderView(which) {
   // Grid (always shown, full strength) - 1mm minor, 10mm (1cm) major, anchored at nose. Drawn with tiled
   // patterns instead of one <line> per grid line.
   {
-    const gOp=1;
     const noseSX=cx+mxx*zoom;
     let defs='', fills='';
     const grid=(id,size,sw,op)=>{
@@ -1196,12 +1200,11 @@ function renderView(which) {
         '<path d="M '+c+' 0 V '+size+' M 0 '+c+' H '+size+'" fill="none" stroke="#000" stroke-width="'+sw+'" opacity="'+op+'"/></pattern>';
       fills+='<rect width="100%" height="100%" fill="url(#'+id+')"/>';
     };
-    if(zoom>=3) grid('gmm'+which, zoom, 0.5, (0.4*gOp).toFixed(3));
-    grid('gcm'+which, 10*zoom, 1, (0.8*gOp).toFixed(3));
-    const axisOp=gOp.toFixed(3);
+    if(zoom>=3) grid('gmm'+which, zoom, 0.5, 0.4);
+    grid('gcm'+which, 10*zoom, 1, 0.8);
     html+='<defs>'+defs+'</defs>'+fills;
-    html+='<line x1="'+noseSX+'" y1="0" x2="'+noseSX+'" y2="'+h+'" stroke="#000" stroke-width="1.5" opacity="'+axisOp+'"/>';
-    html+='<line x1="0" y1="'+cy+'" x2="'+w+'" y2="'+cy+'" stroke="#000" stroke-width="1.5" opacity="'+axisOp+'"/>';
+    html+='<line x1="'+noseSX+'" y1="0" x2="'+noseSX+'" y2="'+h+'" stroke="#000" stroke-width="1.5"/>';
+    html+='<line x1="0" y1="'+cy+'" x2="'+w+'" y2="'+cy+'" stroke="#000" stroke-width="1.5"/>';
   }
 
   // Symmetry line
@@ -1353,7 +1356,6 @@ function setupEvents() {
     const wrap=document.getElementById('syncWrap');
     if(wrap && !wrap.contains(e.target)) document.getElementById('syncMenu').style.display='none';
   });
-  window.addEventListener('orientationchange', ()=>setTimeout(()=>render(true),200));
   window.addEventListener('keydown', e=>{
     // A dialog (action preview, SVG export) covers the lure: Esc closes it, and the editing keys must not
     // reach the lure behind it (Delete / Backspace would remove a selected part the user can't see)
@@ -1570,8 +1572,7 @@ function onUp(){
 }
 
 // === EXPORT ===
-// One valid SVG document: side view (body, lip, parts) on top, top view below. Units are the editor's mm.
-// Side view (body, weight, lip, parts) above the top view, in mm. M = margin, sw = outline width (mm)
+// One valid SVG document: side view (body, weights, lip, parts) above the top view, in mm. M = margin, sw = outline width (mm)
 // MX: left/right margin (defaults to M, the top/bottom margin)
 function buildLureSVG(M, sw, MX=M) {
   const GAP=20;
@@ -1820,7 +1821,6 @@ function ellipseSeg(t) {
 // cb is the centre of buoyancy of the submerged part at that pitch; gm is the roll (sideways) metacentric
 // height in mm at that pitch: > 0 rights itself, ≤ 0 rolls over.
 function restPitch(slices, parts, M, cg, sect) {
-  sect=sect||SECT_ELLIPSE;
   const pv=parts.reduce((s,i)=>s+i.v*1000,0); // mm³
   const pvx=parts.reduce((s,i)=>s+i.v*1000*i.x,0), pvz=parts.reduce((s,i)=>s+i.v*1000*i.z,0);
   const fullV=slices.reduce((s,q)=>s+sect.F*q.a*q.b*q.dx,0)+pv;
@@ -1840,9 +1840,10 @@ function restPitch(slices, parts, M, cg, sect) {
     if(target>=fullV) return null;
     let lo=Infinity, hi=-Infinity;
     for(const q of slices){ lo=Math.min(lo,q.x*sn+(q.zc-q.b)*cs); hi=Math.max(hi,q.x*sn+(q.zc+q.b)*cs); }
-    // f(c) = submerged volume − weight: falls as the waterline c rises (everything under at lo, only the
-    // parts at hi). Illinois false position: a handful of evaluations instead of ~28 bisection steps.
-    let fl=submerged(sn,cs,lo).v-target, fh=submerged(sn,cs,hi).v-target, side=0, c=hi;
+    // f(c) = submerged volume − weight: falls as the waterline c rises. Both ends are known without evaluating
+    // them: everything is under water at lo, only the parts at hi. Illinois false position: a handful of
+    // evaluations instead of ~28 bisection steps.
+    let fl=fullV-target, fh=pv-target, side=0, c=hi;
     if(fh>=0) return hi;
     for(let i=0;i<40;i++){
       c=(lo*fh-hi*fl)/(fh-fl);
@@ -1852,17 +1853,15 @@ function restPitch(slices, parts, M, cg, sect) {
     }
     return c;
   };
-  // Centre of buoyancy at pitch th (waterline solved for floating lures)
-  const cbAt=th=>{
-    const sn=Math.sin(th), cs=Math.cos(th), c=waterline(sn,cs);
-    const r=submerged(sn,cs,c===null?-1e9:c);
-    return {x:r.mx/r.v, z:r.mz/r.v};
+  // The lure at pitch th: the waterline c (solved for floating lures) and the centre of buoyancy b
+  const at=th=>{
+    const sn=Math.sin(th), cs=Math.cos(th), c=waterline(sn,cs), r=submerged(sn,cs,c===null?-1e9:c);
+    return {sn, cs, c, b:{x:r.mx/r.v, z:r.mz/r.v}};
   };
-  // Roll stability at pitch th: GM = BG + BM. BG = height of the centre of buoyancy above the centre of
+  // Roll stability of a solved pitch: GM = BG + BM. BG = height of the centre of buoyancy above the centre of
   // gravity; BM = I/V, the waterplane's second moment about the roll axis over the displaced volume (only
   // when floating: a submerged lure rights itself by BG alone).
-  const rollGM=th=>{
-    const sn=Math.sin(th), cs=Math.cos(th), c=waterline(sn,cs), b=cbAt(th);
+  const rollGM=({sn,cs,c,b})=>{
     const down=p=>p.x*sn+p.z*cs;                       // depth along the world vertical (body coordinates)
     let I=0;
     if(c!==null) for(const q of slices){
@@ -1873,27 +1872,34 @@ function restPitch(slices, parts, M, cg, sect) {
   };
   // Horizontal offset of CB ahead of CG at pitch th; > 0 lifts the nose (pitch decreases)
   const torque=th=>{
-    const b=cbAt(th), sn=Math.sin(th), cs=Math.cos(th);
+    const {b,sn,cs}=at(th);
     return (b.x*cs-b.z*sn)-(cg.x*cs-cg.z*sn);
   };
+  // The result at pitch th (rad), from one waterline solve
+  const result=(pitch,th)=>{ const s=at(th); return {pitch, cb:s.b, gm:rollGM(s)}; };
   const lim=85*Math.PI/180, steps=40;
   const ths=[], fs=[];
   for(let i=0;i<=steps;i++){ const th=-lim+2*lim*i/steps; ths.push(th); fs.push(torque(th)); }
-  if(Math.max(...fs.map(Math.abs))<0.05) return {pitch:'neutral', cb:cbAt(0), gm:rollGM(0)};
-  // Stable equilibria: torque rises through zero
+  if(Math.max(...fs.map(Math.abs))<0.05) return result('neutral',0);
+  // Stable equilibria: torque rises through zero. Each crossing is refined by Illinois false position to
+  // 1e-5 rad (0.0006°): a few evaluations instead of 13 bisection steps.
   let best=null;
   for(let i=0;i<steps;i++){
     if(fs[i]<=0 && fs[i+1]>0){
-      let a=ths[i], b=ths[i+1];
-      for(let k=0;k<13;k++){ const m=(a+b)/2; if(torque(m)<=0) a=m; else b=m; } // ±0.001°
-      const th=(a+b)/2;
+      let a=ths[i], b=ths[i+1], fa=fs[i], fb=fs[i+1], side=0, th=a;
+      for(let k=0;k<30 && b-a>1e-5;k++){
+        th=(a*fb-b*fa)/(fb-fa);
+        const f=torque(th);
+        if(f===0) break;
+        if(f<0){ a=th; fa=f; if(side<0) fb/=2; side=-1; } else { b=th; fb=f; if(side>0) fa/=2; side=1; }
+      }
       if(best===null||Math.abs(th)<Math.abs(best)) best=th;
     }
   }
-  if(best!==null) return {pitch:best*180/Math.PI, cb:cbAt(best), gm:rollGM(best)};
-  if(fs.every(f=>f>0)) return {pitch:-90, cb:cbAt(-lim), gm:rollGM(-lim)}; // hangs tail-down
-  if(fs.every(f=>f<0)) return {pitch:90, cb:cbAt(lim), gm:rollGM(lim)};   // hangs nose-down
-  return {pitch:'unstable', cb:cbAt(0), gm:rollGM(0)};
+  if(best!==null) return result(best*180/Math.PI,best);
+  if(fs.every(f=>f>0)) return result(-90,-lim); // hangs tail-down
+  if(fs.every(f=>f<0)) return result(90,lim);   // hangs nose-down
+  return result('unstable',0);
 }
 
 // Internal weight w: w.pos % of the length back from the nose, as low in the belly as it goes. The height
@@ -1989,7 +1995,8 @@ function moveWeight(w, target) {
   return true;
 }
 // Refit every weight; when one changed (cut down, or grown back), the note tells what still differs.
-// Otherwise the note is left as it is (e.g. "stopped at 93%" from the position slider).
+// Otherwise the note is left as it is (e.g. "stopped at 93%" from the position slider). Returns true when one
+// changed (the views then show the new size).
 function fitWeights() {
   const changed=weights.map(w=>fitWeight(w)).some(Boolean);
   if(changed) setWeightNote(weightNotes());
@@ -2222,7 +2229,7 @@ function calibUI(){
   const vOk=r.kind!=='SP';
   set('calVl',r.kind==='S'?'침강 속도 (cm/s)':r.kind==='F'?'부상 속도 (cm/s)':'침강·부상 (서스펜딩)');
   set('calVp',vOk?cell(r.freeV*CF.sink.v*100,m.V,0,''):'-');
-  const sp=['','느림','느림-중','보통','빠름','매우빠름'][r.speed];
+  const sp=SPEED_NAMES[r.speed];
   set('calDl',r.depthKind==='lipDepth'?'잠행 깊이 (m, '+sp+')':r.depthKind==='pencilDive'?'저크 잠수 깊이 (m)':'깊이 (해당 없음)');
   set('calDp',r.depthKind?cell(r.depth*CF[r.depthKind].v,m.D,2,''):'-');
   set('calWl',r.wobble?'워블 (Hz, '+sp+')':'워블 (해당 없음)');
@@ -2274,7 +2281,7 @@ function calibFitDensity(){
   if(!r || !(m.M>0)){ msg('먼저 실측 무게를 입력하세요.'); return; }
   const rho=Math.round((r.density+(m.M-r.M)/r.dMdRho)*100)/100;
   if(!(rho>=0.1 && rho<=2)){ msg('밀도 '+rho.toFixed(2)+'이 필요해 범위(0.10~2.00)를 벗어납니다. 웨이트·훅 무게를 먼저 확인하세요.'); return; }
-  saveH(); setCtl('density',rho); calcPhysics(); render();
+  saveH(); setCtl('density',rho); calcPhysics(); renderPhysics(); // physics now for the message below; the frame refreshes the status line
   msg('소재 밀도를 '+r.density.toFixed(2)+' → '+rho.toFixed(2)+'로 바꿔 예측 무게를 '+lastPhys.raw.M.toFixed(1)+'g으로 맞췄습니다.');
 }
 
@@ -2339,7 +2346,6 @@ function calcPhysics() {
   }
   const M=items.reduce((s,i)=>s+i.m,0), V=items.reduce((s,i)=>s+i.v,0);
   const cg={x:items.reduce((s,i)=>s+i.m*i.x,0)/M, z:items.reduce((s,i)=>s+i.m*i.z,0)/M};
-  const totalWeight=M;
 
   // Buoyancy (sea water)
   const buoyancyRatio=M/(V*WATER);
@@ -2414,7 +2420,7 @@ function calcPhysics() {
   // CG toward the nose → lip and tail catch air and the lure tumbles.
   const cgFromNose=(sx.mx-cg.x)/L;
   const Cd=Math.max(0.35,Math.min(0.65,0.38+0.6*(0.5-cgFromNose)))+(lip.on?0.05:0);
-  const castRaw=castRange(totalWeight,Cd*aMax/100), castM=castRaw*CF.cast.v;
+  const castRaw=castRange(M,Cd*aMax/100), castM=castRaw*CF.cast.v;
   const castDist=castM>=55?'장거리':castM>=40?'중거리':'단거리';
 
   // Comment follows the computed rest posture, plus the weight's effect on casting
@@ -2441,7 +2447,7 @@ function calcPhysics() {
   document.getElementById('phBuoyancy').style.color=buoyancyColor;
   set('phPosture',posture);
   set('phVolume',vol_cm3.toFixed(1)+' cm³');
-  set('phWeight',totalWeight.toFixed(1)+' g');
+  set('phWeight',M.toFixed(1)+' g');
   set('phDepth',depthText);
   set('phWobble',lt.name+' · '+lt.techs.map(t=>TECH_NAMES[t]).join(' / '));
   // Lip and lipless wobblers swim by themselves; pencils and topwater lures act when worked
@@ -2456,7 +2462,7 @@ function calcPhysics() {
   lastPhys={L,H,pitch,lipLen:lip.len,lipAng:lip.ang,hasLip:lip.on,cg,cb:rp.cb,act, gm:rp.gm, buoyCode:buoyancyState.match(/\((\w+)\)/)[1]};
   // Uncalibrated model values for the calibration panel (ratios are always taken against these)
   const wobbles=lip.on||type==='liplessMinnow'||type==='vibe';
-  lastPhys.raw={M:totalWeight, pitch, kind:buoyClass, type, speed, density, label:presetName(),
+  lastPhys.raw={M, pitch, kind:buoyClass, type, speed, density, label:presetName(),
     freeV:buoyClass==='SP'?0:freeVraw, depthKind:lip.on?'lipDepth':type==='divingPencil'?'pencilDive':null,
     depth:lip.on?rawDepth:type==='divingPencil'?rawDive:0, wobble:wobbles?(type==='vibe'?1.8:1)*wobbleRaw:0, cast:castRaw,
     dMdRho:vol_cm3-weights.reduce((s,w)=>s+w.g/LEAD,0)-hardware/STEEL, CF};
@@ -2523,7 +2529,7 @@ function recommendAction() {
 function applyRecommended() {
   calcPhysics();
   const r=recommendAction();
-  if(viewSet.speed!==r.speed){ setSpeed(r.speed); calcPhysics(); render(); }
+  if(viewSet.speed!==r.speed){ setSpeed(r.speed); calcPhysics(); renderPhysics(); }
   animTech=r.tech;
   for(const [k,id] of [['power','animPowerSlider'],['pause','animPauseSlider']]){
     animOpt[k]=r[k]; document.getElementById(id).value=r[k]; document.getElementById('animOpt_'+k).textContent='×'+r[k].toFixed(1);
