@@ -480,10 +480,12 @@ let sidePan = {x:0,y:0}, topPan = {x:0,y:0};
 let undoStack = [];
 const MAX_HIST = 40;
 let lastSaveKey = null, lastSaveT = 0;
-// Proportional mode: the exact values when the length first changed. Kept through any number of length
-// changes (separate drags too) until another edit, so masses always scale from the same values and a
-// round trip (200 → 100 → 200 mm) gives the lure back instead of piling up the 0.5 g rounding.
-let lenBase = null, lenEditing = false;
+// Size sliders (length, side height, top width): the lure as it was when one of them first moved, kept through
+// any number of moves of that slider (separate drags too) until another edit. Every value is worked out from it,
+// so a round trip (200 → 100 → 200 mm) gives the lure back exactly instead of piling up rounding, and the slider
+// back at its starting value restores the lure as it was (the sliders show whole mm: "19" was 18.51 mm). The
+// proportional mode scales the masses from it too.
+let sizeBase = null, sizeEditing = false;
 
 // Drag state
 let dragView = null; // 'side' or 'top'
@@ -600,12 +602,13 @@ const PRESETS={
 let currentPreset={cat:'seabass', key:'minnow'};
 let presetViewCat='seabass';
 // "(수정됨)": the lure differs from the preset as it was loaded (presetBase). Compared: outlines, parts,
-// weights (the position, mass and diameter asked for) and the design values except the proportional-scaling
-// mode. Worked out from the state rather than flagged by each edit, so an edit that changes nothing (a slider
-// moved and brought back, a weight pushed past its limit) or one undone by hand doesn't count.
+// weights (the position, mass and diameter asked for) and the design values except the editing modes
+// (proportional scaling, symmetry: switching symmetry on changes the outline only by mirroring it, which the
+// outline itself shows). Worked out from the state rather than flagged by each edit, so an edit that changes
+// nothing (a slider moved and brought back, a weight pushed past its limit) or one undone by hand doesn't count.
 let presetBase=null;
 function lureKey() {
-  const d={...design}; delete d.prop;
+  const d={...design}; delete d.prop; delete d.symSide; delete d.symTop;
   return JSON.stringify([sidePts,topPts,eyes,hooks,lineEyes,weights.map(w=>[w.pos,w.gp??w.g,w.dp??w.d]),d]);
 }
 function isModified() { return presetBase!==null && lureKey()!==presetBase; }
@@ -821,7 +824,8 @@ function pushH(st) {
   undoStack.push(st);
   if(undoStack.length>MAX_HIST) undoStack.shift();
   lastSaveKey=null;
-  if(!lenEditing) lenBase=null; // any other edit: the next length change scales from the values as they are then
+  if(!sizeEditing) sizeBase=null; // any other edit: the next size change starts from the lure as it is then
+  if(weightStop){ weightStop=''; showWeightNote(); } // "stopped at" answered the last push of the position slider
 }
 function saveH() { pushH(snapH()); }
 // A canvas drag records its undo step (taken on pointer down) only once something actually moves
@@ -833,8 +837,8 @@ function saveHGrouped(key) {
   lastSaveKey=key; lastSaveT=now;
 }
 function afterStateReplaced() {
-  selectedPart=null; lastSaveKey=null; lenBase=null; // the next slider drag starts a fresh undo group / scaling base (undo, preset)
-  setWeightNote(weightNotes()); drawSection(); // e.g. an undo back to a weight that was cut down to fit
+  selectedPart=null; lastSaveKey=null; sizeBase=null; // the next slider drag starts a fresh undo group / size base (undo, preset)
+  weightStop=''; drawSection();
   updatePartCounts(); updatePtsSliders(); syncWeightUI(); syncSlidersFromPoints(); render();
 }
 function undoAction() {
@@ -914,19 +918,29 @@ function changePts(view, n) {
   applySym(); syncSlidersFromPoints(); render();
 }
 
+// The size base of slider key (len / sideH / topW), taken now if that slider isn't the one being moved, with the
+// slider's starting value v0 (the size it showed, in whole mm). Its undo step keeps the base.
+function sizeStep(key, v0) {
+  if(!sizeBase || sizeBase.key!==key){
+    const val=id=>design[id], r=drawnRange('side').x;
+    sizeBase={key, v0, L:r.mx-r.mn, shape:JSON.stringify({s:sidePts,t:topPts,e:eyes,h:hooks,l:lineEyes}),
+      weights:weights.map(w=>({...w})), hookWeight:val('hookWeight'), coat:val('coat'), hardware:val('hardware'), eyeSize:val('eyeSize'), hookSize:val('hookSize'), lipLen:val('lipLen')};
+  }
+  sizeEditing=true; saveHGrouped(key); sizeEditing=false;
+  // Outline and parts back as they were at the base: the new size is worked out from there
+  const o=JSON.parse(sizeBase.shape); sidePts=o.s; topPts=o.t; eyes=o.e; hooks=o.h; lineEyes=o.l;
+  return sizeBase;
+}
+
 function scaleLengthAll(v) {
   v=parseInt(v); document.getElementById('lenVal').textContent=v;
-  const prop=design.prop;
-  if(!lenBase){
-    const r=drawnRange('side').x, val=id=>design[id];
-    lenBase={L:r.mx-r.mn, weights:weights.map(w=>({...w})), hookWeight:val('hookWeight'), coat:val('coat'), hardware:val('hardware'), eyeSize:val('eyeSize'), hookSize:val('hookSize'), lipLen:val('lipLen')};
-  }
-  lenEditing=true; saveHGrouped('len'); lenEditing=false; // this undo step keeps the scaling base
+  const prop=design.prop, r0=drawnRange('side').x; if(r0.mx-r0.mn<1) return;
+  const b=sizeStep('len',Math.round(r0.mx-r0.mn));
   // Same factor for both views, so their lengths stay linked; anchored at the nose (max X).
   // Proportional mode scales height/width (and side-view parts) too: a similarity, exact in one step.
   // A length-only stretch changes how far the curve rounds past the tail, so it is refined until the
-  // drawn length matches.
-  for(let it=0; it<(prop?1:4); it++){
+  // drawn length matches. At the starting value the base is the lure as it was.
+  for(let it=0; v!==b.v0 && it<(prop?1:4); it++){
     const d=drawnRange('side').x, cur=d.mx-d.mn; if(cur<1) return;
     const sc=v/cur; if(Math.abs(sc-1)<1e-5) break;
     ['side','top'].forEach(view=>{
@@ -936,14 +950,15 @@ function scaleLengthAll(v) {
     });
   }
   if(prop){
-    // Same lure at another size: masses follow the volume (length³), part and lip sizes the length
-    const r=v/lenBase.L, half=x=>Math.round(x*2)/2;
-    weights=lenBase.weights.map(w=>({pos:w.pos, g:Math.max(0.5,half(w.g*r**3)), gp:Math.max(0.5,half((w.gp??w.g)*r**3)),
-      d:Math.max(1,half(w.d*r)), dp:Math.max(1,half((w.dp??w.d)*r))})); syncWeightUI();
-    setCtl('hookWeight',half(lenBase.hookWeight*r**3));
-    setCtl('coat',half(lenBase.coat*r**2)); setCtl('hardware',half(lenBase.hardware*r**3)); // coating follows the surface
-    setCtl('eyeSize',half(lenBase.eyeSize*r)); setCtl('hookSize',half(lenBase.hookSize*r));
-    setCtl('lipLen',Math.round(lenBase.lipLen*r));
+    // Same lure at another size: masses follow the volume (length³), part and lip sizes the length, rounded
+    // to the sliders' steps (0.5; 1 mm lip). At the starting length: the values as they were.
+    const r=v===b.v0?1:v/b.L, q=(x,p,step)=>r===1?x:Math.round(x*r**p/step)*step;
+    weights=b.weights.map(w=>({pos:w.pos, g:Math.max(0.5,q(w.g,3,0.5)), gp:Math.max(0.5,q(w.gp??w.g,3,0.5)),
+      d:Math.max(1,q(w.d,1,0.5)), dp:Math.max(1,q(w.dp??w.d,1,0.5))})); syncWeightUI();
+    setCtl('hookWeight',q(b.hookWeight,3,0.5));
+    setCtl('coat',q(b.coat,2,0.5)); setCtl('hardware',q(b.hardware,3,0.5)); // coating follows the surface
+    setCtl('eyeSize',q(b.eyeSize,1,0.5)); setCtl('hookSize',q(b.hookSize,1,0.5));
+    setCtl('lipLen',q(b.lipLen,1,1));
     syncSlidersFromPoints();
   } else updateSizeInfo();
   render();
@@ -959,21 +974,23 @@ function fitIfClipped() {
 
 function scaleSideHeight(v) {
   v=parseInt(v); document.getElementById('sideHVal').textContent=v;
-  const d=drawnRange('side'), cur=d.y.mx-d.y.mn; if(cur<1)return;
-  const sc=v/cur, L0=d.x.mx-d.x.mn; saveHGrouped('sideH');
-  [sidePts,eyes,hooks,lineEyes].forEach(a=>a.forEach(p=>p.y*=sc));
-  // The curve's rounding past the tail depends on the point spacing, so keep the drawn length unchanged
-  const x=drawnRange('side').x, k=L0/(x.mx-x.mn), nose=xRange(sidePts).mx;
-  if(Math.abs(k-1)>1e-6){ mapX('side',v=>nose+(v-nose)*k); mapX('top',v=>nose+(v-nose)*k); }
+  const h0=drawnRange('side').y; if(h0.mx-h0.mn<1)return;
+  const b=sizeStep('sideH',Math.round(h0.mx-h0.mn));
+  if(v!==b.v0){
+    const d=drawnRange('side'), sc=v/(d.y.mx-d.y.mn), L0=d.x.mx-d.x.mn;
+    [sidePts,eyes,hooks,lineEyes].forEach(a=>a.forEach(p=>p.y*=sc));
+    // The curve's rounding past the tail depends on the point spacing, so keep the drawn length unchanged
+    const x=drawnRange('side').x, k=L0/(x.mx-x.mn), nose=xRange(sidePts).mx;
+    if(Math.abs(k-1)>1e-6){ mapX('side',v=>nose+(v-nose)*k); mapX('top',v=>nose+(v-nose)*k); }
+  }
   updateSizeInfo(); render();
 }
 
 function scaleTopWidth(v) {
   v=parseInt(v); document.getElementById('topWVal').textContent=v;
-  const {mn,mx}=drawnRange('top').y;
-  const cur=mx-mn; if(cur<1)return;
-  const sc=v/cur; saveHGrouped('topW');
-  topPts.forEach(p=>p.y*=sc);
+  const w0=drawnRange('top').y; if(w0.mx-w0.mn<1)return;
+  const b=sizeStep('topW',Math.round(w0.mx-w0.mn));
+  if(v!==b.v0){ const {mn,mx}=drawnRange('top').y, sc=v/(mx-mn); topPts.forEach(p=>p.y*=sc); }
   updateSizeInfo(); render();
 }
 
@@ -1419,6 +1436,9 @@ function onDown(e,view) {
   const pts=viewPts(view), n=pts.length;
   const sym=symOn(view);
 
+  // Hidden control points are locked: a press on one pans like empty space, and the add / delete tools do
+  // nothing, so a lure shown without its points can't be reshaped by a point the user can't see
+  const ptsOn=viewSet.showPts;
   if(tool==='move'){
     const hitR=(isTouch?30:14)/viewZoom;
     // Check parts first (side view only)
@@ -1434,7 +1454,7 @@ function onDown(e,view) {
       }
     }
     // Then check body control points
-    const ci=hitPoint(pts,q,0,editableCount(n,sym));
+    const ci=ptsOn?hitPoint(pts,q,0,editableCount(n,sym)):-1;
     let onWeight=-1;
     if(ci<0 && view==='side'){
       // Inside a weight ellipse, grown so small weights stay easy to grab (topmost drawn first)
@@ -1455,6 +1475,8 @@ function onDown(e,view) {
       const pan=view==='side'?sidePan:topPan;
       selectedPart=null; isPan=true; panTarget=view; panRef={x:e.clientX-pan.x,y:e.clientY-pan.y}; render(true);
     }
+  } else if(!ptsOn){
+    return;
   } else if(tool==='add'){
     addPointAt(view,q);
   } else if(tool==='delete'){
@@ -1994,15 +2016,18 @@ function moveWeight(w, target) {
   }
   return true;
 }
-// Refit every weight; when one changed (cut down, or grown back), the note tells what still differs.
-// Otherwise the note is left as it is (e.g. "stopped at 93%" from the position slider). Returns true when one
-// changed (the views then show the new size).
-function fitWeights() {
-  const changed=weights.map(w=>fitWeight(w)).some(Boolean);
-  if(changed) setWeightNote(weightNotes());
-  return changed;
+// Refit every weight. Returns true when one changed (cut down, or grown back): the views then show the new size.
+function fitWeights() { return weights.map(w=>fitWeight(w)).some(Boolean); }
+// "Stopped at 93%" from the last push of the position slider past the body's end, shown until the next edit
+// (any undo step), undo or preset
+let weightStop='';
+// Warning under the weights: where that push stopped, and every weight that differs from what was asked for.
+// Made from the weights each time (every weight UI sync), so it follows a weight moved while still cut down
+// to fit, or one removed.
+function showWeightNote() {
+  const note=[weightStop,weightNotes()].filter(Boolean).join(' · '), ne=document.getElementById('weightNote');
+  ne.textContent=note?'⚠ '+note:''; ne.style.display=note?'':'none';
 }
-function setWeightNote(t) { const n=document.getElementById('weightNote'); n.textContent=t?'⚠ '+t:''; n.style.display=t?'':'none'; }
 // An ellipsoid of the lead's volume: diameter d across (height and width), length from the volume
 function weightShape(w) { const r=w.d/2; return {rx:Math.max(0.3,3*(w.g/LEAD*1000)/(4*Math.PI*r*r)), ry:r}; }
 // Default diameter of a 1.5 : 1 lead slug of mass g (to 0.5 mm)
@@ -2015,6 +2040,7 @@ function syncWeightUI() {
   document.getElementById('weightTabs').innerHTML=weights.map((x,i)=>
     '<button class="seg-btn'+(i===selWeight?' active':'')+'" style="flex:0 0 auto;min-width:44px" onclick="selectWeight('+i+')">'+(i+1)+' · '+x.g+'g</button>').join('');
   set('weightSum',weights.length?weights.length+'개 · '+weights.reduce((s,x)=>s+x.g,0).toFixed(1)+' g':'없음');
+  showWeightNote();
   const [sF,tF]=bodyOutlines(), out=weights.map((x,i)=>weightInside(x,sF,tF)?0:i+1).filter(Boolean), oe=document.getElementById('weightOut');
   oe.textContent=out.length?'● 웨이트 '+out.join(', ')+': 외곽선 밖으로 나옴 (주황 부분, 무게는 루어 내부로 계산)':''; oe.style.display=out.length?'':'none';
   document.getElementById('weightEdit').style.display=w?'':'none';
@@ -2038,13 +2064,13 @@ function setWeightProp(k, v) {
     // Worked out first, so a push past that edge, which moves nothing, records no undo step.
     const t={...w}, ok=moveWeight(t,v);
     if(t.pos!==w.pos){ saveHGrouped('wpos'+selWeight); w.pos=t.pos; }
-    setWeightNote(ok?'':'웨이트 '+(selWeight+1)+': 더 가면 '+(v>w.pos?'꼬리끝':'코끝')+'을 넘어서 '+w.pos+'%에서 멈춤');
+    weightStop=ok?'':'웨이트 '+(selWeight+1)+': 더 가면 '+(v>w.pos?'꼬리끝':'코끝')+'을 넘어서 '+w.pos+'%에서 멈춤';
   } else {
     saveHGrouped('w'+k+selWeight);
     w[k]=v;
     if(k==='d') w.dp=v;
     if(k==='g') w.gp=v;
-    fitWeight(w); setWeightNote(weightNotes());
+    fitWeight(w);
   }
   syncWeightUI(); render(); // physics once per frame while a slider is dragged
 }
@@ -2061,7 +2087,7 @@ function addWeight() {
     nw.pos=q; if(weightFits(nw)) break;
     nw.pos=want;
   }
-  weights.push(nw); fitWeight(nw); setWeightNote(weightNotes());
+  weights.push(nw); fitWeight(nw);
   selWeight=weights.length-1; syncWeightUI(); render();
 }
 function removeWeight() {
