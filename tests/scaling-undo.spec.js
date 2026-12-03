@@ -103,3 +103,48 @@ test('length, height and width sliders follow an outline dragged past their rang
   expect(hw[0]).toBeGreaterThan(80); expect(hw[1]).toBe(hw[0]); expect(hw[2]).toBeGreaterThan(60); expect(hw[3]).toBe(hw[2]);
   expect(hw.slice(4)).toEqual(['80', '60']);
 });
+
+const PRESETS_CODE = { minnow: 'MN001', crank: 'ET001', rapido: 'BG003', popper: 'BG008' };
+test('a size slider brought back to where it started gives the lure back exactly', async ({ page }) => {
+  const IDX = { lenSlider: 0, sideHSlider: 1, topWSlider: 2 };
+  // MN001's drawn height is 18.51 mm (the slider shows 19), the popper (proportional here) is 164.98 mm long (165)
+  for (const [c, k, prop, id, vals] of [['seabass', 'minnow', false, 'lenSlider', [130, 125]], ['seabass', 'minnow', false, 'sideHSlider', [25, 19]],
+    ['seabass', 'minnow', false, 'topWSlider', [20, 14]], ['etc', 'crank', false, 'sideHSlider', [8, 30]], ['biggame', 'rapido', true, 'lenSlider', [230, 160, 200]],
+    ['biggame', 'popper', true, 'lenSlider', [120, 165]]]) {
+    await page.evaluate(([c, k, prop]) => { applyPreset(c, k); setCheck('prop', prop); undoStack = []; }, [c, k, prop]); await frames(page);
+    const start = await page.evaluate(() => lureKey());
+    for (const v of vals) {
+      await newDrag(page); await slide(page, id, v, true); await frames(page);
+      // on the way the lure has the slider's size
+      expect(await page.evaluate(i => Math.round(lureSize()[i]), IDX[id]), `${k} ${id}=${v}`).toBe(v);
+    }
+    expect(await page.evaluate(s => [lureKey() === s, isModified(), document.getElementById('statusInfo').textContent.split(' | ')[0], undoStack.length], start), `${k} ${id}`)
+      .toEqual([true, false, PRESETS_CODE[k], vals.length]);
+  }
+});
+
+test('the weight warning follows the weights: one moved while cut down, a stop at the end, one removed', async ({ page }) => {
+  const note = () => page.evaluate(() => document.getElementById('weightNote').textContent);
+  // ET001 (60 mm): 30 g only fits between nose and tail in a thicker weight than the 6.5 mm asked for
+  await page.evaluate(() => { applyPreset('etc', 'crank'); setWeightProp('g', 30); }); await frames(page);
+  expect(await note()).toContain('웨이트 1: 지름 6.5→');
+  // moved one step while still thicker than asked for: the warning stays
+  const pos = await page.evaluate(() => weights[0].pos);
+  await slide(page, 'weightPosSlider', pos + 1); await frames(page);
+  expect(await page.evaluate(() => [weights[0].pos, weights[0].d !== weights[0].dp])).toEqual([pos + 1, true]);
+  expect(await note()).toContain('웨이트 1: 지름 6.5→');
+  // pushed past the nose: where it stopped, and still what differs; the next edit ends the stop message
+  await slide(page, 'weightPosSlider', 5); await frames(page);
+  expect(await note()).toMatch(/멈춤.*웨이트 1: 지름 6\.5→/);
+  await slide(page, 'densitySlider', 0.6); await frames(page);
+  expect(await note()).toMatch(/^⚠ 웨이트 1: 지름 6\.5→/);
+  // a second weight cut down, then removed: its warning goes with it
+  await page.evaluate(() => { applyPreset('etc', 'crank'); addWeight(); setWeightProp('g', 30); }); await frames(page);
+  expect(await note()).toContain('웨이트 2: 지름');
+  await page.evaluate(() => removeWeight()); await frames(page);
+  expect(await note()).toBe('');
+  // the first removed instead: the cut-down one is now weight 1
+  await page.evaluate(() => { addWeight(); setWeightProp('g', 30); selectWeight(0); removeWeight(); }); await frames(page);
+  expect(await note()).toContain('웨이트 1: 지름');
+  expect(await note()).not.toContain('웨이트 2');
+});

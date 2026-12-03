@@ -300,3 +300,46 @@ test('the add-weight button is off at the 8-weight limit', async ({ page }) => {
   expect(r.at8).toEqual([true, '웨이트는 최대 8개']);
   expect(r.at7).toBe(false);
 });
+
+test('symmetry switched on or off: "(수정됨)" only when it mirrors the outline', async ({ page }) => {
+  const flip = id => page.evaluate(id => document.getElementById(id).click(), id);
+  const st = () => page.evaluate(() => [isModified(), document.getElementById('statusInfo').textContent.split(' | ')[0], undoStack.length]);
+  await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; });
+  // top symmetry off: the outline stays as it is (still a step of the undo)
+  await flip('symTop'); await frames(page);
+  expect(await st()).toEqual([false, 'MN001', 1]);
+  // side symmetry on: MN001's back and belly differ, so they are mirrored
+  await flip('symSide'); await frames(page);
+  expect(await st()).toEqual([true, 'MN001 (수정됨)', 2]);
+  await page.evaluate(() => undoAction()); await frames(page);
+  expect(await st()).toEqual([false, 'MN001', 1]);
+  // ET002's back and belly are already the same: side symmetry on changes nothing
+  await page.evaluate(() => { applyPreset('etc', 'walker'); undoStack = []; });
+  const before = await page.evaluate(() => JSON.stringify(sidePts));
+  await flip('symSide'); await frames(page);
+  expect(await page.evaluate(b => [design.symSide, JSON.stringify(sidePts) === b], before)).toEqual([true, true]);
+  expect(await st()).toEqual([false, 'ET002', 1]);
+});
+
+test('hidden control points are locked: a press pans, add / delete do nothing; parts still move', async ({ page }) => {
+  await page.evaluate(() => { document.querySelectorAll('.panel.collapsed').forEach(x => x.classList.remove('collapsed')); applyPreset('seabass', 'minnow'); undoStack = []; });
+  await page.click('#showPtsToggle + .toggle-slider'); await frames(page);
+  const before = await page.evaluate(() => JSON.stringify([sidePts, topPts]));
+  // a drag from where a point is: the view pans
+  const a = await pointOf(page, 'side', 5), y0 = await page.evaluate(() => sidePan.y);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x, a.y + 30, { steps: 4 }); await page.mouse.up(); await frames(page);
+  expect(await page.evaluate(y0 => sidePan.y - y0, y0)).toBeCloseTo(30, 0);
+  // the add and delete tools on a point of the top view
+  for (const t of ['add', 'delete']) { const b = await pointOf(page, 'top', 3); await page.evaluate(t => setTool(t), t); await page.mouse.click(b.x, b.y); }
+  await page.evaluate(() => setTool('move')); await frames(page);
+  expect(await page.evaluate(b => [JSON.stringify([sidePts, topPts]) === b, undoStack.length, isModified()], before)).toEqual([true, 0, false]);
+  // the eye is shown, so it still drags
+  const e = await eyeXY(page);
+  await page.mouse.move(e.x, e.y); await page.mouse.down(); await page.mouse.move(e.x - 20, e.y, { steps: 4 }); await page.mouse.up(); await frames(page);
+  expect(await page.evaluate(() => [undoStack.length, isModified()])).toEqual([1, true]);
+  // points shown again: the same point drags
+  await page.click('#showPtsToggle + .toggle-slider'); await frames(page);
+  const c = await pointOf(page, 'side', 5);
+  await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.move(c.x, c.y + 20, { steps: 4 }); await page.mouse.up(); await frames(page);
+  expect(await page.evaluate(() => undoStack.length)).toBe(2);
+});
