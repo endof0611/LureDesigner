@@ -138,6 +138,8 @@
   .anim-sliders{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:4px 0 12px}
   .anim-note{font-size:10px;color:var(--text-dim);line-height:1.5}
   .btn:disabled{opacity:0.4;cursor:default}
+  .anim-sliders input[type="range"]:disabled{opacity:0.35}
+  .anim-sliders input[type="range"]:disabled::-webkit-slider-thumb{cursor:default}
   .rec-box{margin-top:8px;padding:8px;border:1px solid var(--accent);border-radius:6px;background:var(--accent-glow)}
   .rec-why{font-size:10px;color:var(--text-dim);line-height:1.55;margin-top:4px}
   .rec-title{font-size:10px;color:var(--text-dim)}
@@ -526,6 +528,7 @@ let selWeight = 0; // weight edited by the sidebar sliders
 // (round pencils, flat-sided minnows and vibrations, belly-heavy cranks), not measured; the weights are set
 // so total mass, buoyancy class and rest posture match the ellipse versions.
 const PRESET_T=[0.03,0.10,0.22,0.40,0.60,0.80,1.0];
+const LIP_DEFAULT={len:30, ang:35}; // the lip a lipless preset gets when it is switched on (mm, °)
 const PRESETS={
   biggame:{label:'빅게임', items:{
     // Big-game plugs keep a thick, blunt tail carrying the tail hook eye (hook station 1 = tail end)
@@ -606,12 +609,17 @@ let presetViewCat='seabass';
 // (proportional scaling, symmetry: switching symmetry on changes the outline only by mirroring it, which the
 // outline itself shows). Worked out from the state rather than flagged by each edit, so an edit that changes
 // nothing (a slider moved and brought back, a weight pushed past its limit) or one undone by hand doesn't count.
+// A lip switched off changes nothing either, so its length and angle are left out then (lureKey()); lureKey(true)
+// keeps them, so a reset still brings them back to the preset's (presetBase: {lure, all}, the two keys as loaded).
 let presetBase=null;
-function lureKey() {
+function lureKey(all) {
   const d={...design}; delete d.prop; delete d.symSide; delete d.symTop;
+  if(!all && !d.lip){ delete d.lipLen; delete d.lipAng; }
   return JSON.stringify([sidePts,topPts,eyes,hooks,lineEyes,weights.map(w=>[w.pos,w.gp??w.g,w.dp??w.d]),d]);
 }
-function isModified() { return presetBase!==null && lureKey()!==presetBase; }
+function isModified() { return presetBase!==null && lureKey()!==presetBase.lure; }
+// Exactly as the preset loaded it, the settings of a switched-off lip included: nothing for a reset to do
+function asLoaded() { return presetBase!==null && lureKey(true)===presetBase.all; }
 
 // === DESIGN STATE ===
 // The lure settings the sidebar edits live in `design`, not in the controls: the physics, drawing, print and
@@ -759,20 +767,22 @@ function applyPreset(cat, key) {
   setCtl('hookWeight',p.hookW||1.5); // big-game hooks + rings weigh far more than bass trebles
   setCtl('coat',p.coat||0); setCtl('hardware',p.hardware||0);
   setCtl('sectN',p.sectN||2); setCtl('sectE',p.sectE||0); drawSection();
+  // Every preset sets the lip, the lipless ones a default for when it is switched on: left as it was, the
+  // previous preset's lip (or an earlier edit, through a reset) came back with it
   setCheck('lip',p.lip);
-  if(p.lip){ setCtl('lipLen',p.lip.len); setCtl('lipAng',p.lip.ang); }
+  const lip=p.lip||LIP_DEFAULT; setCtl('lipLen',lip.len); setCtl('lipAng',lip.ang);
   setCheck('symSide',false); // most profiles differ above/below the centre line
   setCheck('symTop',true);
   setCheck('prop',p.prop);
 
   currentPreset={cat,key}; presetViewCat=cat; updatePresetUI();
   afterStateReplaced();
-  applySym(); presetBase=lureKey(); // the preset as loaded: the lure is "(수정됨)" once it differs from this
+  applySym(); presetBase={lure:lureKey(), all:lureKey(true)}; // the preset as loaded: "(수정됨)" once the lure differs
   resetView();
 }
 function loadPreset(cat, key) {
   // The preset already loaded and unchanged: nothing to reload, so no undo step (just fit the view again)
-  if(cat===currentPreset.cat && key===currentPreset.key && !isModified()) resetView();
+  if(cat===currentPreset.cat && key===currentPreset.key && asLoaded()) resetView();
   else { saveH(); applyPreset(cat,key); }
   // On phones the sidebar covers the canvas; close it so the new shape is visible
   if(window.innerWidth<=768 && document.getElementById('sidebar').classList.contains('open')) toggleSidebar();
@@ -850,7 +860,7 @@ function undoAction() {
   if(presetChanged){ resetView(); calibClear(); }
 }
 // Back to the selected preset. Already as loaded: nothing to reset, so no undo step (just fit the view again)
-function resetShape() { if(!isModified()){ resetView(); return; } saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
+function resetShape() { if(asLoaded()){ resetView(); return; } saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
 
 function setTool(t) { tool=t; document.querySelectorAll('.tool-btn').forEach(b=>b.classList.remove('active')); const e=document.getElementById('tool'+t.charAt(0).toUpperCase()+t.slice(1)); if(e)e.classList.add('active'); }
 
@@ -866,13 +876,16 @@ function zoomAt(view, x, y, z) {
   (view==='side'?sidePan:topPan).y=pos.y-q.y*z-o.h/2;
   render(true);
 }
-// Zoom so the lure fills ~55% of the view width (nose sits at 65%) and ~60% of the shorter view height
+// Zoom so the lure fills ~55% of the view width (nose sits at 65%) and ~60% of the shorter view height. What reaches
+// ahead of the nose (a long lip, the line eye) keeps within the 35% right of it, and a lip hanging below the body
+// counts for the height: a long, low lip was cut off at the right edge.
 function fitZoom() {
   const s=document.getElementById('sideCont'), t=document.getElementById('topCont');
-  const L=xRange(sidePts).mx-xRange(sidePts).mn;
-  const hs=yRange(sidePts), ht=yRange(topPts);
+  const sx=xRange(sidePts), L=sx.mx-sx.mn, nose=Math.max(sx.mx,xRange(topPts).mx);
+  const lip=lipHull(), hs=yRange(sidePts.concat(lip)), ht=yRange(topPts);
+  const ahead=xRange(sidePts.concat(lip,partsExtent())).mx-nose;
   const tall=Math.max(Math.abs(hs.mn),hs.mx,Math.abs(ht.mn),ht.mx)*2;
-  const z=Math.min(s.clientWidth*0.55/L, Math.min(s.clientHeight,t.clientHeight)*0.6/tall);
+  const z=Math.min(s.clientWidth*0.55/L, ahead>0?s.clientWidth*0.32/ahead:Infinity, Math.min(s.clientHeight,t.clientHeight)*0.6/tall);
   return isFinite(z)&&z>0 ? Math.max(0.3,Math.min(8,z)) : 1.4;
 }
 function resetView() { viewZoom=fitZoom(); sidePan={x:0,y:0}; topPan={x:0,y:0}; render(true); }
@@ -963,11 +976,12 @@ function scaleLengthAll(v) {
   } else updateSizeInfo();
   render();
 }
-// After a size slider (length, height, width) is released: refit the view if the lure no longer fits in either view
+// After a size slider (length, height, width) is released: refit the view if the lure (with its lip, which the
+// proportional mode lengthens too) no longer fits in either view
 function fitIfClipped() {
   const clipped=['side','top'].some(v=>{
-    const c=document.getElementById(v+'Cont'), o=viewOrigin(v), x=xRange(viewPts(v)), y=yRange(viewPts(v));
-    return o.cx+x.mn*viewZoom<10 || o.cy+y.mn*viewZoom<10 || o.cy+y.mx*viewZoom>c.clientHeight-10;
+    const c=document.getElementById(v+'Cont'), o=viewOrigin(v), p=v==='side'?sidePts.concat(lipHull()):topPts, x=xRange(p), y=yRange(p);
+    return o.cx+x.mn*viewZoom<10 || o.cx+x.mx*viewZoom>c.clientWidth-10 || o.cy+y.mn*viewZoom<10 || o.cy+y.mx*viewZoom>c.clientHeight-10;
   });
   if(clipped) resetView();
 }
@@ -1130,6 +1144,14 @@ function lipGeom(nx, ny, ll, la, lw) {
   return { hull, d:'M '+s(hull[0])+' Q '+s(hull[1])+', '+s(hull[2])+' L '+s(hull[3])+' Q '+s(hull[4])+', '+s(hull[5])+' Z' };
 }
 function lipParams() { return { on:design.lip, len:design.lipLen, ang:design.lipAng }; }
+// What the side view draws beyond its outline (mm, side-view coordinates): the lip's hull (it bounds the curve; none
+// when the lip is off) and the corners of the parts' circles
+function lipHull() { return design.lip ? lipGeom(sidePts[0].x,sidePts[0].y,design.lipLen,design.lipAng*Math.PI/180,6).hull : []; }
+function partsExtent() {
+  const out=[], add=(p,r)=>out.push({x:p.x-r,y:p.y-r},{x:p.x+r,y:p.y+r});
+  eyes.forEach(p=>add(p,design.eyeSize)); hooks.concat(lineEyes).forEach(p=>add(p,design.hookSize));
+  return out;
+}
 
 // Eyes, hook eyes and line eyes (side view). interactive=true adds hit-test attrs and selection highlight.
 function partsMarkup(cx, cy, zoom, interactive) {
@@ -1599,16 +1621,11 @@ function onUp(){
 function buildLureSVG(M, sw, MX=M) {
   const GAP=20;
   const bbox=pts=>{ const x=xRange(pts), y=yRange(pts); return {x1:x.mn,y1:y.mn,w:x.mx-x.mn,h:y.mx-y.mn}; };
-  const eyeR=design.eyeSize, hookR=design.hookSize;
-  const sideExtent=sidePts.slice();
-  const addCircle=(p,r)=>sideExtent.push({x:p.x-r,y:p.y-r},{x:p.x+r,y:p.y+r});
-  eyes.forEach(p=>addCircle(p,eyeR));
-  hooks.concat(lineEyes).forEach(p=>addCircle(p,hookR));
+  const sideExtent=sidePts.concat(partsExtent(), lipHull());
   const lip=lipParams();
   let lipEl='';
   if(lip.on){
     const g=lipGeom(sidePts[0].x, sidePts[0].y, lip.len, lip.ang*Math.PI/180, 6);
-    sideExtent.push(...g.hull);
     lipEl='\n    <path d="'+g.d+'" fill="#c8dcf0" fill-opacity="0.3" stroke="'+SC+'" stroke-width="1" opacity="0.7"/>';
   }
   let wSide='', wTop='';
@@ -2256,7 +2273,8 @@ function calibUI(){
   set('calVl',r.kind==='S'?'침강 속도 (cm/s)':r.kind==='F'?'부상 속도 (cm/s)':'침강·부상 (서스펜딩)');
   set('calVp',vOk?cell(r.freeV*CF.sink.v*100,m.V,0,''):'-');
   const sp=SPEED_NAMES[r.speed];
-  set('calDl',r.depthKind==='lipDepth'?'잠행 깊이 (m, '+sp+')':r.depthKind==='pencilDive'?'저크 잠수 깊이 (m)':'깊이 (해당 없음)');
+  // Both depths follow the retrieve speed (a harder jerk dives a pencil deeper), so the label names it
+  set('calDl',r.depthKind==='lipDepth'?'잠행 깊이 (m, '+sp+')':r.depthKind==='pencilDive'?'저크 잠수 깊이 (m, '+sp+')':'깊이 (해당 없음)');
   set('calDp',r.depthKind?cell(r.depth*CF[r.depthKind].v,m.D,2,''):'-');
   set('calWl',r.wobble?'워블 (Hz, '+sp+')':'워블 (해당 없음)');
   set('calWp',r.wobble?cell(r.wobble*CF.wobble.v,m.W,1,''):'-');
@@ -2307,6 +2325,8 @@ function calibFitDensity(){
   if(!r || !(m.M>0)){ msg('먼저 실측 무게를 입력하세요.'); return; }
   const rho=Math.round((r.density+(m.M-r.M)/r.dMdRho)*100)/100;
   if(!(rho>=0.1 && rho<=2)){ msg('밀도 '+rho.toFixed(2)+'이 필요해 범위(0.10~2.00)를 벗어납니다. 웨이트·훅 무게를 먼저 확인하세요.'); return; }
+  // Already the density that matches (to its 0.01 step): nothing to change, and no undo step for it
+  if(rho===design.density){ msg('소재 밀도 '+rho.toFixed(2)+'에서 이미 실측 무게에 맞습니다 (예측 '+r.M.toFixed(1)+'g).'); return; }
   saveH(); setCtl('density',rho); calcPhysics(); renderPhysics(); // physics now for the message below; the frame refreshes the status line
   msg('소재 밀도를 '+r.density.toFixed(2)+' → '+rho.toFixed(2)+'로 바꿔 예측 무게를 '+lastPhys.raw.M.toFixed(1)+'g으로 맞췄습니다.');
 }
@@ -2449,13 +2469,14 @@ function calcPhysics() {
   const castRaw=castRange(M,Cd*aMax/100), castM=castRaw*CF.cast.v;
   const castDist=castM>=55?'장거리':castM>=40?'중거리':'단거리';
 
-  // Comment follows the computed rest posture, plus the weight's effect on casting
+  // Comment follows the computed rest posture (level below 5°, as the posture readout), plus the weight's effect
+  // on casting. A tail hung past 12° is the pencil / popper posture (as the lure type takes it).
   let comment;
   if(rp.pitch==='unstable') comment='⚠ 무게중심이 부력중심보다 높아 뒤집힐 수 있음. ';
   else if(rp.gm<=0) comment='⚠ 옆으로 뒤집힘: 롤 복원력이 없음(GM ≤ 0) → 웨이트를 아래로, 또는 폭을 넓게. ';
   else if(rp.pitch==='neutral') comment='💡 복원력이 없어 정지 자세가 정해지지 않음. ';
-  else if(pitch>10) comment='💡 머리 숙인 정지 자세 → '+(lip.on?'립이 빨리 물어 빠른 잠행. ':'노즈다이브 경향. ');
-  else if(pitch<-10) comment='💡 꼬리 숙인 정지 자세 (펜슬·포퍼형). ';
+  else if(pitch>=5) comment='💡 머리 숙인 정지 자세 → '+(lip.on?'립이 빨리 물어 빠른 잠행. ':'노즈다이브 경향. ');
+  else if(pitch<=-5) comment='💡 꼬리 숙인 정지 자세'+(pitch<-12?' (펜슬·포퍼형)':'')+'. ';
   else comment='💡 수평 정지 자세 → 안정적. ';
   if(weightPos>65) comment+='웨이트가 뒤쪽 → 비행 안정(비거리↑). ';
   else if(weightPos<35) comment+='웨이트가 앞쪽 → 비행 중 회전 경향. ';
@@ -2515,8 +2536,10 @@ function recommendAction() {
     else if(gmR<0.04){ power=0.8; why.push('롤 복원이 약해(GM '+P.gm.toFixed(1)+'mm) 약하게 당겨도 크게 롤링'); }
   };
   if(a.type==='divingPencil'){
+    // Posture in the readout's words (level below 5°): a head hung down is no "almost level -85°"
+    const slide=' 깊게 잠수하지 않음 → 짧은 저크로 수면 아래 슬라이드';
     if(tilt>=12){ tech='sweep'; why.push('꼬리 숙임 '+tilt.toFixed(0)+'°: 길게 당기면 머리부터 깊게 들어감'); }
-    else { tech='jerk'; why.push('거의 수평('+tilt.toFixed(0)+'°)이라 깊게 잠수하지 않음 → 짧은 저크로 수면 아래 슬라이드'); }
+    else { tech='jerk'; why.push(tilt>=5?'꼬리 숙임이 '+tilt.toFixed(0)+'°로 작아'+slide:tilt<=-5?'머리 숙임 '+(-tilt).toFixed(0)+'°: 꼬리가 들려 있어'+slide:'거의 수평이라'+slide); }
     if(M>=70){ speed=4; why.push('무거워서('+M.toFixed(0)+'g) 빠르게 당겨야 액션이 살아남'); }
     pullFromGM();
     if(rise>0) why.push('포즈: 부상 '+cms(rise)+(rise>0.4?' → 빨리 떠서 포즈는 짧게':rise<0.25?' → 천천히 떠서 포즈를 길게 줘도 됨':' → 수면에 닿으면 다음 동작'));
@@ -2524,9 +2547,9 @@ function recommendAction() {
   else if(a.type==='topPencil'){ tech='walk'; speed=2; why.push('거의 세워져 떠서('+tilt.toFixed(0)+'°) 짧고 리듬 있게 치면 도그워크'); }
   else if(a.type==='popper'){ tech='pop'; pause=1.3; why.push('컵 페이스: 짧게 당겨 팝, 파문이 가라앉을 때까지 쉬기'); }
   else if(a.type==='liplessMinnow'){
-    if(P.raw.kind==='SP'){ tech='twitch'; pause=1.6; why.push('서스펜딩: 트위칭 후 그 수심에 멈춰 기다리기'); }
+    // (the pull strength is for twitching: a steady retrieve has no pull to set)
+    if(P.raw.kind==='SP'){ tech='twitch'; pause=1.6; why.push('서스펜딩: 트위칭 후 그 수심에 멈춰 기다리기'); pullFromGM(); }
     else { tech='retrieve'; speed=2; why.push('플로팅 립리스: 천천히 감아 표층에서 롤링'); }
-    pullFromGM();
   }
   else if(a.type==='sinkingPencil'){
     if(sink>0.6){ tech='liftfall'; why.push('빨리 가라앉아('+cms(sink)+') 리프트 & 폴로 바닥층 공략'); }
@@ -2690,6 +2713,9 @@ function updateAnimTechs(){
   document.getElementById('animTechs').innerHTML=LURE_TYPES[a.type].techs.map(t=>
     '<button class="btn'+(t===animTech?' active':'')+'" onclick="setAnimTech(\''+t+'\')">'+TECH_NAMES[t]+'</button>').join('');
   document.getElementById('animInfo').textContent=LURE_TYPES[a.type].name+' · '+TECH_NAMES[animTech]+' — '+actionText(a,animTech);
+  // A steady retrieve has no pull to set (nor does stop & go) and no pause (nor does the walk's steady rhythm)
+  document.getElementById('animPowerSlider').disabled=['retrieve','stopgo'].includes(animTech);
+  document.getElementById('animPauseSlider').disabled=['retrieve','walk'].includes(animTech);
   animRefresh();
 }
 function setAnimTech(t){ animTech=t; updateAnimTechs(); animReset(); if(!animRunning) drawAnimation(); }
@@ -2744,7 +2770,7 @@ function newSim(a,tech,live,opt){
   // (the lure is drawn enlarged, at animLureScale() px per mm against PX_M px per m), so rings and splashes
   // start at the head
   return {live, shown, nose:(xRange(sidePts).mx-animPivot().x)*animLureScale()/PX_M, t:0, x:0, lat:0, d:a.startDepth, v:0, vd:0, head:0, yaw:0,
-    pitch:a.restPitch, pv:0, roll:0, ph:0, hz:0, phase:'go', phaseT:0, n:0, k:-1, maxD:a.startDepth, peakV:0,
+    pitch:a.restPitch, pv:0, roll:0, ph:0, hz:0, phase:'go', phaseT:0, restT:null, n:0, k:-1, maxD:a.startDepth, peakV:0,
     hist:[], splash:[], bubbles:[], rings:[], gh:[], ghT:0, ser:[], serT:0, bubAcc:0};
 }
 // Headless run of the same step function: trajectory, time series and summary numbers
@@ -2783,6 +2809,22 @@ function animSplash(s){
   for(let i=0;i<14;i++) s.splash.push({x:h.x+0.01, h:0, vx:0.1+Math.random()*0.5, vh:0.4+Math.random()*0.7, life:0.5+Math.random()*0.3});
 }
 
+// Is a pause on slack line over, with the pause setting ps (×1 = the natural pause)? Natural: hold s; but a lure that
+// drifts to where it comes to rest pauses until it is there (at most cap s) and has stayed there rest s: a floating
+// lure back at the surface, a sinking one on the bottom when bottom (m) is given (and not before it). The setting
+// scales the whole pause: longer waits there longer, shorter goes on while the lure is still drifting (from the time
+// it still needs at its free sink / rise rate), so the slider acts on floating lures and the popper too.
+// s.restT: the pause time when it got there (null at the start of each pause).
+function pauseOver(s,a,ps,hold,cap,rest,bottom){
+  const f=a.freeRate;
+  let left;
+  if(f<0) left=s.d>0.01?s.d/-f:0;
+  else if(f>0 && bottom!==undefined){ left=s.d<bottom-0.01?(bottom-0.01-s.d)/f:0; cap=Infinity; rest=0; }
+  else return s.phaseT>=ps*hold;
+  if(left>0){ s.restT=null; return s.phaseT>=ps*Math.min(cap,s.phaseT+left); }
+  if(s.restT==null) s.restT=s.phaseT;
+  return s.phaseT>=ps*Math.max(Math.min(s.restT,cap),rest);
+}
 // One time step (s) of the technique: target speed, depth and heading, then the dynamics
 function animStep(s,a,tech,dt,opt){
   s.t+=dt; s.phaseT+=dt;
@@ -2797,31 +2839,30 @@ function animStep(s,a,tech,dt,opt){
   const swim=()=>{ yawO=osc(a.yawAmp); rollT=osc(a.rollAmp,Math.PI/2); };
   if(tech==='retrieve') swim();
   else if(tech==='jerk'||tech==='twitch'){
-    const jerk=tech==='jerk', J=jerk?0.45:0.18, P=(jerk?1.4:0.5)*ps, side=s.n%2?1:-1;
+    const jerk=tech==='jerk', J=jerk?0.45:0.18, P0=jerk?1.4:0.5, side=s.n%2?1:-1;
     if(s.phase==='go'){
       vT=a.rodV*(jerk?3:2)*pw; dT=(jerk?a.diveDepth:a.twitchDepth)*dpw; dRate=a.diveRate;
       headT=side*a.dartYaw*(jerk?1:0.6)*Math.min(1.4,pw); rollT=slow(3,a.rollAmp*1.4);
       pitchT=dT>s.d+0.03?a.divePitch:a.swimPitch;
-      if(s.phaseT>=J){ s.phase='pause'; s.phaseT=0; }
+      if(s.phaseT>=J){ s.phase='pause'; s.phaseT=0; s.restT=null; }
     } else {
-      // Line slack: buoyancy takes over. A floating lure waits until it is back at the surface.
+      // Line slack: buoyancy takes over. A floating lure rises back to the surface (at ×1 the pause lasts until it
+      // is there, at most 3 s)
       vT=0; slack=true; headT=s.head; pitchT=a.restPitch;
-      const up=a.freeRate<0 && s.d>0.01;
-      if(s.phaseT>=(up?3:P) || (a.freeRate<0 && !up && s.phaseT>=Math.min(P,0.4))){ s.phase='go'; s.phaseT=0; s.n++; animRing(s); }
+      if(pauseOver(s,a,ps,P0,3,0.4)){ s.phase='go'; s.phaseT=0; s.n++; animRing(s); }
     }
   }
   else if(tech==='sweep'){
     // Long sweep: a slow ~1.6 s pull drags the pencil deep in wide rolling S-turns; then slack as after a jerk
-    const S=1.6, P=1.4*ps;
+    const S=1.6;
     if(s.phase==='go'){
       vT=a.rodV*1.8*pw; dT=(a.sweepDepth??a.diveDepth)*dpw; dRate=a.diveRate*0.7;
       headT=0; yawO=slow(0.9,a.dartYaw*0.7*Math.min(1.4,pw)); rollT=slow(1.8,a.rollAmp*1.3);
       pitchT=dT>s.d+0.03?a.divePitch*0.8:a.swimPitch;
-      if(s.phaseT>=S){ s.phase='pause'; s.phaseT=0; }
+      if(s.phaseT>=S){ s.phase='pause'; s.phaseT=0; s.restT=null; }
     } else {
       vT=0; slack=true; headT=s.head; pitchT=a.restPitch;
-      const up=a.freeRate<0 && s.d>0.01;
-      if(s.phaseT>=(up?3.5:P) || (a.freeRate<0 && !up && s.phaseT>=Math.min(P,0.4))){ s.phase='go'; s.phaseT=0; s.n++; animRing(s); }
+      if(pauseOver(s,a,ps,1.4,3.5,0.4)){ s.phase='go'; s.phaseT=0; s.n++; animRing(s); }
     }
   }
   else if(tech==='walk'){
@@ -2830,19 +2871,19 @@ function animStep(s,a,tech,dt,opt){
     if(n!==s.k){ s.k=n; animRing(s); }
   }
   else if(tech==='pop'){
-    const T=1.3, n=Math.floor(s.t/T), tc=s.t-n*T;
+    const T=0.16+1.14*ps, n=Math.floor(s.t/T), tc=s.t-n*T; // a 0.16 s pop, then the rest (1.14 s at ×1)
     if(tc<0.16){ vT=a.rodV*2*pw; pitchT=a.restPitch*0.5+25; if(s.k!==n){ s.k=n; animSplash(s); animRing(s); } }
     else { vT=0; pitchT=a.restPitch; }
     dT=0;
   }
   else if(tech==='liftfall'){
-    if(s.phase==='go'){ vT=a.rodV*1.3*pw; dT=Math.max(0,a.bottom-1.2); dRate=0.8; swim(); if(s.phaseT>=1.2){ s.phase='fall'; s.phaseT=0; } }
+    if(s.phase==='go'){ vT=a.rodV*1.3*pw; dT=Math.max(0,a.bottom-1.2); dRate=0.8; swim(); if(s.phaseT>=1.2){ s.phase='fall'; s.phaseT=0; s.restT=null; } }
     else {
       vT=0.12; slack=true; yawO=slow(1.5,6); pitchT=a.freeRate>0?8:a.restPitch;
-      // Lifted again from the bottom. A lure that doesn't sink (floating or suspending) never gets there:
-      // it is lifted again after the pause, a floating one once it is back at the surface (as after a jerk)
-      const stalled=a.freeRate<=0 && s.phaseT>=(a.freeRate<0 && s.d>0.01 ? 3 : 1.4*ps);
-      if(s.d>=a.bottom-0.01 || stalled){ s.phase='go'; s.phaseT=0; }
+      // Lifted again from the bottom (at ×1 as soon as it is there). A lure that doesn't sink (floating or
+      // suspending) never gets there: it is lifted again after the pause, a floating one once it is back at the
+      // surface (as after a jerk)
+      if(pauseOver(s,a,ps,1.4,3,1.4,a.bottom)){ s.phase='go'; s.phaseT=0; }
     }
   }
   else if(tech==='stopgo'){

@@ -182,3 +182,61 @@ test('a physics-only slider redoes the physics without redrawing the views; a dr
   await page.evaluate(() => { document.getElementById('cgToggle').click(); }); await frames(page);
   expect((await drag('densitySlider', 0.6)).views).toBe(2);   // the G / B markers follow the physics
 });
+
+test('the comment and the recommendation read the rest posture as the posture readout does', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const t = id => document.getElementById(id).textContent, first = id => t(id).split('.')[0], out = {};
+    applyPreset('etc', 'crank'); calcPhysics(); out.crank = [t('phPosture'), first('phComment')];
+    applyPreset('seabass', 'minnow'); weights[0].pos = 20; calcPhysics(); out.head = [t('phPosture'), first('phComment')];
+    applyPreset('seabass', 'minnow'); calcPhysics(); out.level = [t('phPosture'), first('phComment')];
+    applyPreset('biggame', 'flyingfish'); weights[0].pos = 5; fitWeights(); calcPhysics(); out.noseDown = [t('phPosture'), t('phRecWhy')];
+    applyPreset('biggame', 'legato'); calcPhysics(); out.flat = [t('phPosture'), t('phRecWhy')];
+    // a diving pencil with a small tail-down posture (5-12°)
+    for (let p = 24; p <= 70 && !out.mild; p++) { applyPreset('biggame', 'legato'); weights[0].pos = p; fitWeights(); calcPhysics();
+      if (lastPhys.pitch <= -5.5 && lastPhys.pitch > -11.5) out.mild = [t('phPosture'), t('phRecWhy')]; }
+    return out;
+  });
+  expect(r.crank).toEqual(['꼬리 숙임 9°', '💡 꼬리 숙인 정지 자세']);
+  expect(r.head).toEqual(['머리 숙임 7°', '💡 머리 숙인 정지 자세 → 노즈다이브 경향']);
+  expect(r.level).toEqual(['수평', '💡 수평 정지 자세 → 안정적']);
+  expect(r.noseDown[0]).toBe('머리 숙임 85°');
+  expect(r.noseDown[1]).toContain('머리 숙임 85°: 꼬리가 들려 있어 깊게 잠수하지 않음');
+  expect(r.noseDown[1]).not.toContain('수평');
+  expect(r.flat[0]).toBe('수평');
+  expect(r.flat[1]).toContain('거의 수평이라 깊게 잠수하지 않음');
+  expect(r.flat[1]).not.toMatch(/\(-?\d+°\)/);
+  const deg = r.mild[0].match(/꼬리 숙임 (\d+)°/)[1];
+  expect(r.mild[1]).toContain('꼬리 숙임이 ' + deg + '°로 작아 깊게 잠수하지 않음');
+});
+
+test('the pause setting lengthens or shortens the pauses of every technique that has them, floating lures too', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = [];
+    for (const [cat, key, tech, light] of [['seabass', 'minnow', 'twitch'], ['biggame', 'aji', 'jerk'], ['biggame', 'aji', 'sweep'], ['biggame', 'popper', 'pop'],
+      ['etc', 'jerk', 'jerk'], ['etc', 'crank', 'stopgo'], ['seabass', 'vibe', 'liftfall'], ['seabass', 'vibe', 'liftfall', true], ['seabass', 'spencil', 'twitch']]) {
+      applyPreset(cat, key); if (light) { weights[0].g = weights[0].gp = 1; setCtl('density', 0.45); } calcPhysics();
+      const a = lastPhys.act, v = [0.5, 1, 2.5].map(p => animSimulate(a, tech, { power: 1, pause: p }, 24).avgV);
+      out.push([PRESETS[cat].items[key].name + ' ' + lastPhys.buoyCode + ' ' + tech, v[0] > v[1] * 1.02 && v[1] > v[2] * 1.02, v.map(x => x.toFixed(3)).join(' ')]);
+    }
+    return out;
+  });
+  for (const [what, ok, v] of r) expect(ok, what + ': ' + v).toBe(true);
+});
+
+test('the preview\'s pull and pause sliders are off where the technique has no pull / pause, and the recommendation sets neither there', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = [], off = () => ['animPowerSlider', 'animPauseSlider'].map(id => document.getElementById(id).disabled);
+    for (const [cat, key, tech] of [['seabass', 'minnow', 'retrieve'], ['seabass', 'minnow', 'twitch'], ['etc', 'walker', 'walk'], ['etc', 'crank', 'stopgo'], ['biggame', 'popper', 'pop']]) {
+      applyPreset(cat, key); toggleAnimation(); setAnimTech(tech); animPause(); out.push([tech, ...off()]); closeAnimation();
+    }
+    const bad = [];
+    for (const cat in PRESETS) for (const key in PRESETS[cat].items) for (const dens of [null, 0.2, 0.3, 0.6, 1.2]) for (const w of [null, 0.3, 3]) {
+      applyPreset(cat, key); if (dens) setCtl('density', dens); if (w) weights.forEach(x => { x.g = x.gp = x.g * w; }); fitWeights(); calcPhysics();
+      const rec = recommendAction();
+      if ((['retrieve', 'stopgo'].includes(rec.tech) && rec.power !== 1) || (['retrieve', 'walk'].includes(rec.tech) && rec.pause !== 1)) bad.push(PRESETS[cat].items[key].name + ' ' + dens + ' ' + w + ' ' + JSON.stringify(rec));
+    }
+    return { out, bad };
+  });
+  expect(r.out).toEqual([['retrieve', true, true], ['twitch', false, false], ['walk', false, true], ['stopgo', true, false], ['pop', false, false]]);
+  expect(r.bad).toEqual([]);
+});

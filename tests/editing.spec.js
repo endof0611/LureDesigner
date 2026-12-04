@@ -343,3 +343,51 @@ test('hidden control points are locked: a press pans, add / delete do nothing; p
   await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.move(c.x, c.y + 20, { steps: 4 }); await page.mouse.up(); await frames(page);
   expect(await page.evaluate(() => undoStack.length)).toBe(2);
 });
+
+test('a lipless preset has its own lip; changed while switched off it is no "(수정됨)", and a reset still brings it back', async ({ page }) => {
+  const r = await page.evaluate(() => {
+    const out = [], lip = () => [design.lipLen, design.lipAng], s = document.getElementById('lipLenSlider');
+    const move = v => { lastSaveT = 0; s.value = v; s.dispatchEvent(new Event('input', { bubbles: true })); };
+    applyPreset('seabass', 'minnow'); out.push(lip());                                 // as the page opens
+    applyPreset('etc', 'crank'); applyPreset('seabass', 'minnow'); out.push(lip());   // after a preset with a lip
+    undoStack = [];
+    move(70); out.push([isModified(), presetName()]);                                  // off: the lure is the same
+    resetShape(); out.push([lip(), undoStack.length, isModified()]);                   // the reset brings it back
+    move(60); loadPreset('seabass', 'minnow'); out.push([lip(), undoStack.length]);    // so does reloading the preset
+    resetShape(); out.push(undoStack.length);                                          // nothing left to reset
+    document.getElementById('lipToggle').click(); out.push([isModified(), presetName()]); // switched on, it is a change
+    return out;
+  });
+  expect(r).toEqual([[30, 35], [30, 35], [false, 'MN001'], [[30, 35], 2, false], [[30, 35], 4], 4, [true, 'MN001 (수정됨)']]);
+});
+
+for (const [w, h] of [[1280, 800], [390, 844]]) {
+  test(`fit view (⊞) keeps a long lip in view, ${w} px`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const r = await page.evaluate(async () => {
+      const out = [];
+      for (const [len, ang] of [[16, 40], [40, 20], [80, 0], [80, 80]]) {
+        applyPreset('etc', 'crank'); setCtl('lipLen', len); setCtl('lipAng', ang); render(); resetView();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const svg = document.getElementById('sideSVG'), sr = svg.getBoundingClientRect();
+        const lr = [...svg.querySelectorAll('path')].find(p => p.getAttribute('fill') === '#c8dcf0').getBoundingClientRect();
+        out.push([len, ang, lr.right <= sr.right && lr.top >= sr.top && lr.bottom <= sr.bottom]);
+      }
+      return out;
+    });
+    for (const [len, ang, inside] of r) expect(inside, `${len} mm at ${ang}°`).toBe(true);
+  });
+}
+
+test('a size slider released with the lip grown past the right edge refits the view', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const r = await page.evaluate(async () => {
+    const f = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    applyPreset('etc', 'crank'); setCtl('lipLen', 40); setCtl('lipAng', 0); setCheck('prop', true); render(); resetView(); zoomAll(1 / 1.2); zoomAll(1 / 1.2); await f();
+    const z = viewZoom, s = document.getElementById('lenSlider'); s.value = 120; // the body still fits, the lip (80 mm) not
+    s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); await f();
+    const svg = document.getElementById('sideSVG'), lr = [...svg.querySelectorAll('path')].find(p => p.getAttribute('fill') === '#c8dcf0').getBoundingClientRect();
+    return { lip: design.lipLen, refit: viewZoom !== z, inside: lr.right <= svg.getBoundingClientRect().right };
+  });
+  expect(r).toEqual({ lip: 80, refit: true, inside: true });
+});
