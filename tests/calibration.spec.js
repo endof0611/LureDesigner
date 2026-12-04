@@ -93,3 +93,13 @@ test('the app works when browser storage is blocked', async ({ browser }) => {
   expect(errors).toEqual([]);
   await context.close();
 });
+
+test('density fit with the density already right changes nothing; the pencil dive depth names its speed', async ({ page }) => {
+  await page.evaluate(() => applyPreset('seabass', 'minnow'));
+  await openPanel(page);
+  await page.evaluate(() => { undoStack = []; document.getElementById('calM').value = lastPhys.raw.M.toFixed(1); calibFitDensity(); });
+  expect(await page.evaluate(() => [undoStack.length, design.density, isModified()])).toEqual([0, 0.45, false]);
+  expect(await page.textContent('#calibMsg')).toContain('이미 실측 무게에 맞습니다');
+  await page.evaluate(() => { applyPreset('biggame', 'aji'); setSpeed(5); calcPhysics(); });
+  expect(await page.textContent('#calDl')).toBe('저크 잠수 깊이 (m, 매우빠름)');
+});
