@@ -1,0 +1,9 @@
+// Cloudflare Workers deployment (https://luredesigner.endof0611.workers.dev/): Workers Builds deploys main with
+// `npx wrangler deploy`. Static assets only; .assetsignore keeps everything but index.html out of the upload, so the
+// tests, README and package files in the repository root are not served.
+{
+  "name": "luredesigner",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": "." }
+}

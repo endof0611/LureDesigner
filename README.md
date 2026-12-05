@@ -401,3 +401,4 @@
 | 히스토리 | 최대 40단계 실행취소 |
 | 그리기 | 변경은 한 프레임에 한 번 반영. 점·파츠 드래그 중에는 물리 계산을 건너뛰고, 밀도·무게·단면·리트리브 속도처럼 그림이 바뀌지 않는 값은 물리 계산만 다시 함 (G/B 표시가 켜져 있으면 뷰도) |
 | 테스트 | Playwright(Chromium) 회귀 테스트 `tests/`, `npm test`로 실행. PR과 `main` 푸시마다 GitHub Actions에서 자동 실행 ([tests/README.md](tests/README.md)) |
+| 배포 | `main`에 머지되면 Cloudflare Workers Builds가 https://luredesigner.endof0611.workers.dev/ 에 자동 배포 (`wrangler.jsonc`). 공개되는 파일은 `index.html` 하나뿐이고 README·테스트·package 파일 등 나머지는 `.assetsignore`로 제외. 배포 결과는 GitHub 커밋의 `Workers Builds: luredesigner` 체크로 확인 |
