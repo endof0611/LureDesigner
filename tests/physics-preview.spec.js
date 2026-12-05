@@ -240,3 +240,42 @@ test('the preview\'s pull and pause sliders are off where the technique has no p
   expect(r.out).toEqual([['retrieve', true, true], ['twitch', false, false], ['walk', false, true], ['stopgo', true, false], ['pop', false, false]]);
   expect(r.bad).toEqual([]);
 });
+
+// Lateral range (cm, past the first 4 s) and heading side changes of a 12 s retrieve at speed sp
+const zigRun = `(sp) => { setSpeed(sp); calcPhysics(); const a = lastPhys.act, s = newSim(a, 'retrieve', false, { power: 1, pause: 1 });
+  let mn = 0, mx = 0, flips = 0, side = 0;
+  for (let i = 0; i < 12 * 120; i++) { animStep(s, a, 'retrieve', 1 / 120, { power: 1, pause: 1 });
+    if (s.t > 4) { mn = Math.min(mn, s.lat); mx = Math.max(mx, s.lat); const g = Math.sign(Math.round(s.head)); if (g && g !== side) { flips++; side = g; } } }
+  return { cm: +((mx - mn) * 100).toFixed(1), flips, z: actionText(a, 'retrieve').includes('Z자 슬라이드 ('), shown: document.getElementById('phWobbleW').textContent }; }`;
+
+test('ET004 (rockfish): a slow retrieve slides it left and right in a Z, a faster one less, a quick one runs straight', async ({ page }) => {
+  const r = await page.evaluate(run => {
+    run = eval(run);
+    applyPreset('etc', 'rockfish'); calcPhysics();
+    const rec = recommendAction(), out = { rec: [rec.tech, rec.speed, rec.why[0].includes('Z자')], runs: [1, 2, 3, 4].map(run) };
+    setSpeed(3); return out;
+  }, zigRun);
+  expect(r.rec).toEqual(['retrieve', 1, true]);
+  const [s1, s2, s3, s4] = r.runs;
+  expect(s1.cm).toBeGreaterThan(3); expect(s1.flips).toBeGreaterThanOrEqual(12); // slides on, both ways
+  expect(s2.cm).toBeLessThan(s1.cm); expect(s2.cm).toBeGreaterThan(1.5);
+  expect(s3.cm).toBeLessThan(1); expect(s4.cm).toBe(0);
+  expect(r.runs.map(x => [x.z, x.shown])).toEqual([[true, 'Z자 슬라이드 + 롤링'], [true, 'Z자 슬라이드 + 롤링'],
+    [false, 'S자 슬라이드 + 롤링 (저속에서 Z자)'], [false, 'S자 슬라이드 + 롤링 (저속에서 Z자)']]);
+});
+
+test('the Z slide needs flat sides and a level posture: a round, a tail-down or a rounder sinking pencil keeps to the S', async ({ page }) => {
+  const r = await page.evaluate(run => {
+    run = eval(run); const out = [];
+    const cases = [['round', () => { topPts.forEach(p => { p.y *= 10 / 6; }); setCtl('density', 1.05); }],
+      ['tail down', () => { weights[0].pos = 70; }], ['MN003', () => applyPreset('seabass', 'spencil')]];
+    for (const [what, change] of cases) {
+      applyPreset('etc', 'rockfish'); change(); calcPhysics();
+      const a = lastPhys.act, rec = recommendAction(), s1 = run(1);
+      out.push([what, a.type, a.zigYaw < 15, s1.z, s1.shown, rec.why.some(w => w.includes('Z자'))]);
+    }
+    setSpeed(3); return out;
+  }, zigRun);
+  expect(r).toEqual([['round', 'sinkingPencil', true, false, 'S자 슬라이드 + 롤링', false], ['tail down', 'sinkingPencil', true, false, 'S자 슬라이드 + 롤링', false],
+    ['MN003', 'sinkingPencil', true, false, 'S자 슬라이드 + 롤링', false]]);
+});

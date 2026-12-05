@@ -23,7 +23,7 @@ test('proportional: masses past a slider\'s range are kept, and the range return
   await len(page, 266);
   // the design values (what the physics and drawing use) and their sliders
   const at266 = await page.evaluate(() => ['hookWeight', 'coat', 'hardware', 'hookSize'].map(id => [design[id], document.getElementById(id + 'Slider').value]));
-  expect(at266.slice(0, 3)).toEqual([[28, '28'], [26.5, '26.5'], [59, '59']]); // 12 g × (266/200)³, 15 g × (266/200)², 25 g × (266/200)³
+  expect(at266.slice(0, 3)).toEqual([[28.2, '28.2'], [26.5, '26.5'], [59, '59']]); // 12 g × (266/200)³ (0.1 g steps), 15 g × (266/200)², 25 g × (266/200)³
   expect(at266[3][0]).toBeLessThanOrEqual(6);                                  // drawn hook-eye size stays within its range (keeps 266 mm on A4)
   await len(page, 200);
   expect(await page.evaluate(() => [document.getElementById('hookWeightSlider').value, document.getElementById('hookWeightSlider').max, lastPhys.raw.M.toFixed(1)]))
@@ -147,4 +147,13 @@ test('the weight warning follows the weights: one moved while cut down, a stop a
   await page.evaluate(() => { addWeight(); setWeightProp('g', 30); selectWeight(0); removeWeight(); }); await frames(page);
   expect(await note()).toContain('웨이트 1: 지름');
   expect(await note()).not.toContain('웨이트 2');
+});
+
+test('light-game hooks: the hook weight takes 0.1 g steps, also when scaled with the length', async ({ page }) => {
+  const hook = () => page.evaluate(() => [design.hookWeight, document.getElementById('hookWeightSlider').value, document.getElementById('hookWeightVal').textContent]);
+  await page.evaluate(() => { applyPreset('etc', 'rockfish'); setCheck('prop', true); undoStack = []; }); await frames(page);
+  expect(await hook()).toEqual([0.2, '0.2', '0.2']);
+  await len(page, 80); expect(await hook()).toEqual([1.6, '1.6', '1.6']); // 0.2 g × 2³ (in 0.5 g steps: 1.5)
+  await newDrag(page); await len(page, 40); expect(await hook()).toEqual([0.2, '0.2', '0.2']);
+  await slide(page, 'hookWeightSlider', 0.3); expect(await hook()).toEqual([0.3, '0.3', '0.3']);
 });

@@ -304,7 +304,7 @@
         <input type="range" min="0.1" max="2.0" value="0.5" step="0.01" id="densitySlider" oninput="onCtlInput('density',this)"></div>
       <div class="control-row"><span class="control-label" style="font-size:10px;color:var(--text-dim)">바디 평균 밀도 · 발사 0.15 | 오동 0.3 | 중공 ABS 0.5~0.7</span></div>
       <div class="slider-group"><div class="slider-header"><span class="control-label">훅+링 무게 (훅 아이당 g)</span><span class="slider-value" id="hookWeightVal">1.5</span></div>
-        <input type="range" min="0" max="15" value="1.5" step="0.5" id="hookWeightSlider" oninput="onCtlInput('hookWeight',this)"></div>
+        <input type="range" min="0" max="15" value="1.5" step="0.1" id="hookWeightSlider" oninput="onCtlInput('hookWeight',this)"></div>
       <div class="slider-group"><div class="slider-header"><span class="control-label">코팅·도장 무게 (g)</span><span class="slider-value" id="coatVal">0</span></div>
         <input type="range" min="0" max="20" value="0" step="0.5" id="coatSlider" oninput="onCtlInput('coat',this)"></div>
       <div class="slider-group"><div class="slider-header"><span class="control-label">와이어·래틀 등 내부 부속 (g)</span><span class="slider-value" id="hardwareVal">0</span></div>
@@ -599,7 +599,13 @@ const PRESETS={
       density:0.4, weights:[{pos:72,g:6,d:11.5}], hooks:[0.4,0.8], lineEye:'nose'},
     jerk:{name:'ET003', desc:'서스펜드 100mm', L:100,
       up:[4,9,11,11,9,6,2], lo:[4,9,11,11,9,6,2], hw:[3,4.5,5.5,5.5,5,3.5,1.5],
-      lip:{len:12,ang:25}, sectN:3, sectE:0.1, density:0.6, weight:3, weightPos:31, hooks:[0.38,0.75], lineEye:'nose'}
+      lip:{len:12,ang:25}, sectN:3, sectE:0.1, density:0.6, weight:3, weightPos:31, hooks:[0.38,0.75], lineEye:'nose'},
+    // Rockfish (볼락) sinking pencil: lipless, ultra-slow sinking (SS) and level, with flat sides (width : height 0.6),
+    // so a slow retrieve slides it left and right in a Z. Light-game trebles (#14 + ring, 0.2 g); the body density
+    // is the effective one of a hollow plastic body
+    rockfish:{name:'ET004', desc:'볼락 Z액션 싱킹 펜슬 40mm', L:40,
+      up:[2.6,4.0,4.9,5.1,4.7,3.8,2.0], lo:[2.4,3.8,4.7,4.9,4.5,3.6,2.0], hw:[1.6,2.4,2.9,3.0,2.8,2.2,1.2],
+      sectN:2.6, density:0.49, weight:0.5, weightPos:39, hookW:0.2, hooks:[0.38,0.75], lineEye:'nose'}
   }}
 };
 let currentPreset={cat:'seabass', key:'minnow'};
@@ -964,11 +970,11 @@ function scaleLengthAll(v) {
   }
   if(prop){
     // Same lure at another size: masses follow the volume (length³), part and lip sizes the length, rounded
-    // to the sliders' steps (0.5; 1 mm lip). At the starting length: the values as they were.
-    const r=v===b.v0?1:v/b.L, q=(x,p,step)=>r===1?x:Math.round(x*r**p/step)*step;
+    // to the sliders' steps (0.5; hooks 0.1 g; 1 mm lip). At the starting length: the values as they were.
+    const r=v===b.v0?1:v/b.L, q=(x,p,step)=>r===1?x:Math.round(x*r**p/step)/(1/step); // (÷ 10 rather than × 0.1, which gives 28.200000000000003)
     weights=b.weights.map(w=>({pos:w.pos, g:Math.max(0.5,q(w.g,3,0.5)), gp:Math.max(0.5,q(w.gp??w.g,3,0.5)),
       d:Math.max(1,q(w.d,1,0.5)), dp:Math.max(1,q(w.dp??w.d,1,0.5))})); syncWeightUI();
-    setCtl('hookWeight',q(b.hookWeight,3,0.5));
+    setCtl('hookWeight',q(b.hookWeight,3,0.1));
     setCtl('coat',q(b.coat,2,0.5)); setCtl('hardware',q(b.hardware,3,0.5)); // coating follows the surface
     setCtl('eyeSize',q(b.eyeSize,1,0.5)); setCtl('hookSize',q(b.hookSize,1,0.5));
     setCtl('lipLen',q(b.lipLen,1,1));
@@ -2182,7 +2188,15 @@ function actionParams(o) {
   }
   else if(type==='liplessMinnow') Object.assign(a,{runDepth:buoyClass==='SP'?0.5:Math.min(0.6,0.3*Math.sqrt(L/125)), yawAmp:5, rollAmp:25, twitchDepth:0.35, dartYaw:20});
   else if(type==='vibe') Object.assign(a,{runDepth:sinking, wobHz:wobbleHz*1.8, yawAmp:4, rollAmp:4, startDepth:1.5});
-  else if(type==='sinkingPencil') Object.assign(a,{runDepth:sinking, wobHz:1.2, yawAmp:12, rollAmp:15, twitchDepth:sinking, dartYaw:25, startDepth:1});
+  else if(type==='sinkingPencil'){
+    // Z slide on a slow retrieve: a level, flat-sided pencil slides off to one side until the line pulls it back
+    // across, then off to the other side; the faster the retrieve, the straighter the line holds it. Strength from
+    // the flat sides (width : height, full at 0.55) and the level posture; the angle from the speed (none from
+    // 0.9 m/s); one slide per four body lengths of travel
+    const zigShape=Math.max(0,Math.min(1,(0.9-wh)/0.35))*Math.max(0,1-Math.abs(rest)/20);
+    Object.assign(a,{runDepth:sinking, wobHz:1.2, yawAmp:12, rollAmp:15, twitchDepth:sinking, dartYaw:25, startDepth:1,
+      zigShape, zigYaw:35*zigShape*Math.max(0,Math.min(1,(0.9-rodV)/0.6)), zigLen:4*L/1000});
+  }
   else if(type==='topPencil') Object.assign(a,{runDepth:0, surface:true, wobHz:2, yawAmp:3, rollAmp:5});
   else if(type==='popper') Object.assign(a,{runDepth:0, surface:true, yawAmp:2, rollAmp:3});
   else { // divingPencil
@@ -2213,7 +2227,8 @@ function actionText(a, tech) {
     topPencil:{walk:'로드를 짧고 리듬 있게 치면 머리를 좌우로 번갈아 트는 도그워크', retrieve:'그냥 감으면 수면을 미끄러지며 직진 (액션 약함)'},
     popper:{pop:'짧게 당기면 컵이 물을 받아 팝·스플래시, 멈추면 '+pose+' 정지', walk:'짧게 연속으로 치면 좌우로 머리를 트는 워킹'},
     liplessMinnow:{retrieve:'표층 약 '+m(a.runDepth)+'에서 롤링 위주의 타이트 액션', twitch:'짧게 치면 좌우로 다팅, 멈추면 '+stop},
-    sinkingPencil:{retrieve:'S자 슬라이드 + 롤링, 느리게 감을수록 깊게 (약 '+m(a.runDepth)+')', twitch:'짧게 치면 좌우로 다팅, 멈추면 '+stop,
+    sinkingPencil:{retrieve:a.zigYaw>=15?'느리게 감으면 좌우로 방향을 바꾸며 Z자 슬라이드 (약 ±'+a.zigYaw.toFixed(0)+'°) + 롤링, 수심 약 '+m(a.runDepth)
+        :'S자 슬라이드 + 롤링, 느리게 감을수록 깊게 (약 '+m(a.runDepth)+')'+(a.zigShape>=0.5?' · 더 느리게 감으면 Z자 슬라이드':''), twitch:'짧게 치면 좌우로 다팅, 멈추면 '+stop,
       liftfall:'들어 올리면 상승, 멈추면 롤링하며 '+stop},
     vibe:{retrieve:'잘게 떠는 고속 진동 (약 '+a.wobHz.toFixed(0)+' Hz), 수심 약 '+m(a.runDepth), liftfall:'들어 올리며 진동하다 멈추면 '+stop+(a.freeRate>0?' (바닥 공략)':'')},
     crank:{retrieve:'감으면 립이 물을 받아 워블하며 약 '+m(a.runDepth)+'까지 잠행', stopgo:'감으면 잠행, 멈추면 '+stop},
@@ -2499,7 +2514,7 @@ function calcPhysics() {
   set('phWobble',lt.name+' · '+lt.techs.map(t=>TECH_NAMES[t]).join(' / '));
   // Lip and lipless wobblers swim by themselves; pencils and topwater lures act when worked
   set('phWobbleW',{divingPencil:'롤링·다팅 (워블 거의 없음)', topPencil:'도그워크 (수면)', popper:'팝·스플래시 (수면)',
-    sinkingPencil:'S자 슬라이드 + 롤링', vibe:'고속 진동 · 약 '+act.wobHz.toFixed(0)+' Hz'}[type]||wobbleType+' · '+wobbleWidth+' · 약 '+wobbleHz.toFixed(1)+' Hz');
+    sinkingPencil:act.zigYaw>=15?'Z자 슬라이드 + 롤링':'S자 슬라이드 + 롤링'+(act.zigShape>=0.5?' (저속에서 Z자)':''), vibe:'고속 진동 · 약 '+act.wobHz.toFixed(0)+' Hz'}[type]||wobbleType+' · '+wobbleWidth+' · 약 '+wobbleHz.toFixed(1)+' Hz');
   set('phRoll',rollType+' · '+rollStab+' (GM '+rp.gm.toFixed(1)+' mm)');
   document.getElementById('phRoll').style.color=rp.gm<=0?'#f43f5e':'var(--accent)';
   set('phCast',castDist+' (약 '+castM.toFixed(0)+' m)'+(CF.cast.v!==1?' · 보정':''));
@@ -2553,6 +2568,10 @@ function recommendAction() {
   }
   else if(a.type==='sinkingPencil'){
     if(sink>0.6){ tech='liftfall'; why.push('빨리 가라앉아('+cms(sink)+') 리프트 & 폴로 바닥층 공략'); }
+    else if(a.zigShape>=0.5){
+      tech='retrieve'; speed=1; why.push('옆면이 납작하고 수평 자세라 아주 느리게 감으면 좌우로 Z자 슬라이드 (빠르게 감을수록 직진)');
+      why.push('침강 '+cms(sink)+(sink<0.15?': 천천히 가라앉아 느리게 감아도 얕은 층을 지남':': 느리게 감으면 깊어짐'));
+    }
     else { tech='retrieve'; speed=sink>0.35?3:2; why.push('침강 '+cms(sink)+': '+(speed===2?'느리게':'보통 속도로')+' 감아 S자 슬라이드'); }
   }
   else if(a.type==='vibe'){
@@ -2770,7 +2789,7 @@ function newSim(a,tech,live,opt){
   // (the lure is drawn enlarged, at animLureScale() px per mm against PX_M px per m), so rings and splashes
   // start at the head
   return {live, shown, nose:(xRange(sidePts).mx-animPivot().x)*animLureScale()/PX_M, t:0, x:0, lat:0, d:a.startDepth, v:0, vd:0, head:0, yaw:0,
-    pitch:a.restPitch, pv:0, roll:0, ph:0, hz:0, phase:'go', phaseT:0, restT:null, n:0, k:-1, maxD:a.startDepth, peakV:0,
+    pitch:a.restPitch, pv:0, roll:0, ph:0, zp:0, hz:0, phase:'go', phaseT:0, restT:null, n:0, k:-1, maxD:a.startDepth, peakV:0,
     hist:[], splash:[], bubbles:[], rings:[], gh:[], ghT:0, ser:[], serT:0, bubAcc:0};
 }
 // Headless run of the same step function: trajectory, time series and summary numbers
@@ -2811,7 +2830,8 @@ function animSplash(s){
 
 // Is a pause on slack line over, with the pause setting ps (×1 = the natural pause)? Natural: hold s; but a lure that
 // drifts to where it comes to rest pauses until it is there (at most cap s) and has stayed there rest s: a floating
-// lure back at the surface, a sinking one on the bottom when bottom (m) is given (and not before it). The setting
+// lure back at the surface, a sinking one on the bottom when bottom (m) is given (at most 6 s: one sinking too slowly
+// to get there sooner, like an ultra-slow sinker, is lifted again on the way down rather than seeming stuck). The setting
 // scales the whole pause: longer waits there longer, shorter goes on while the lure is still drifting (from the time
 // it still needs at its free sink / rise rate), so the slider acts on floating lures and the popper too.
 // s.restT: the pause time when it got there (null at the start of each pause).
@@ -2819,7 +2839,7 @@ function pauseOver(s,a,ps,hold,cap,rest,bottom){
   const f=a.freeRate;
   let left;
   if(f<0) left=s.d>0.01?s.d/-f:0;
-  else if(f>0 && bottom!==undefined){ left=s.d<bottom-0.01?(bottom-0.01-s.d)/f:0; cap=Infinity; rest=0; }
+  else if(f>0 && bottom!==undefined){ left=s.d<bottom-0.01?(bottom-0.01-s.d)/f:0; cap=6; rest=0; }
   else return s.phaseT>=ps*hold;
   if(left>0){ s.restT=null; return s.phaseT>=ps*Math.min(cap,s.phaseT+left); }
   if(s.restT==null) s.restT=s.phaseT;
@@ -2837,7 +2857,12 @@ function animStep(s,a,tech,dt,opt){
   const osc=(amp,ph)=>Math.sin(s.ph+(ph||0))*amp*fade;
   const slow=(hz,amp,ph)=>Math.sin(2*Math.PI*hz*s.t+(ph||0))*amp; // fixed-rate shake (capped by the caller's values)
   const swim=()=>{ yawO=osc(a.yawAmp); rollT=osc(a.rollAmp,Math.PI/2); };
-  if(tech==='retrieve') swim();
+  if(tech==='retrieve'){
+    swim();
+    // Z slide: the heading switches side every zigLen of travel (straight slides, quick turns) and takes over from the
+    // S wobble as it grows; it fades with the speed like the wobble, so a lure that hasn't got going doesn't slide
+    if(a.zigYaw){ s.zp+=Math.PI*s.v/a.zigLen*dt; headT=(Math.sin(s.zp)<0?-1:1)*a.zigYaw*fade; yawO*=Math.max(0,1-a.zigYaw/20); }
+  }
   else if(tech==='jerk'||tech==='twitch'){
     const jerk=tech==='jerk', J=jerk?0.45:0.18, P0=jerk?1.4:0.5, side=s.n%2?1:-1;
     if(s.phase==='go'){
@@ -2880,9 +2905,9 @@ function animStep(s,a,tech,dt,opt){
     if(s.phase==='go'){ vT=a.rodV*1.3*pw; dT=Math.max(0,a.bottom-1.2); dRate=0.8; swim(); if(s.phaseT>=1.2){ s.phase='fall'; s.phaseT=0; s.restT=null; } }
     else {
       vT=0.12; slack=true; yawO=slow(1.5,6); pitchT=a.freeRate>0?8:a.restPitch;
-      // Lifted again from the bottom (at ×1 as soon as it is there). A lure that doesn't sink (floating or
-      // suspending) never gets there: it is lifted again after the pause, a floating one once it is back at the
-      // surface (as after a jerk)
+      // Lifted again from the bottom (at ×1 as soon as it is there, or after 6 s of a slow fall). A lure that doesn't
+      // sink (floating or suspending) never gets there: it is lifted again after the pause, a floating one once it is
+      // back at the surface (as after a jerk)
       if(pauseOver(s,a,ps,1.4,3,1.4,a.bottom)){ s.phase='go'; s.phaseT=0; }
     }
   }

@@ -17,6 +17,7 @@ const EXPECTED = {
   ET001: ['플로팅(F)', '꼬리 숙임 9°', '크랭크베이트', 'ET001/F/L60/W15/B22/H30'],
   ET002: ['플로팅(F)', '꼬리 숙임 76°', '톱워터 펜슬', 'ET002/F/L110/W15/B16/H16'],
   ET003: ['서스펜딩(SP)', '수평', '저크베이트', 'ET003/SP/L100/W14/B11/H22'],
+  ET004: ['슬로우 싱킹(SS)', '수평', '싱킹 펜슬', 'ET004/SS/L40/W2/B6/H10'],
 };
 
 test('every preset: buoyancy, posture, type and design code', async ({ page }) => {
@@ -158,5 +159,6 @@ test('design code text stays clear of the weights and the eyes', async ({ page }
     }
     return out;
   });
-  for (const r of res) { expect(r.hitW, r.name).toBe(false); expect(r.hitE, r.name).toBe(false); expect(r.fs, r.name).toBe(3); }
+  // (the 40 mm ET004 is too short for 3 mm text: 2 mm, still clear of its weight)
+  for (const r of res) { expect(r.hitW, r.name).toBe(false); expect(r.hitE, r.name).toBe(false); expect(r.fs, r.name).toBe(r.name === 'ET004' ? 2 : 3); }
 });
