@@ -47,7 +47,7 @@ function invariants() {
 const snap = () => JSON.stringify({ s: sidePts, t: topPts, e: eyes, h: hooks, l: lineEyes, w: weights.map(w => ({ pos: w.pos, gp: w.gp, dp: w.dp })), d: ctlState().d, SM });
 
 const SLIDERS = [['lenSlider', 40, 266, 1], ['sideHSlider', 8, 80, 1], ['topWSlider', 6, 60, 1], ['sectNSlider', 2, 6, 0.1], ['sectESlider', -0.4, 0.4, 0.05],
-  ['smoothSlider', 0, 100, 1], ['densitySlider', 0.1, 2, 0.01], ['hookWeightSlider', 0, 15, 0.5], ['coatSlider', 0, 20, 0.5], ['hardwareSlider', 0, 30, 0.5],
+  ['smoothSlider', 0, 100, 1], ['densitySlider', 0.1, 2, 0.01], ['hookWeightSlider', 0, 15, 0.1], ['coatSlider', 0, 20, 0.5], ['hardwareSlider', 0, 30, 0.5],
   ['lipLenSlider', 5, 80, 1], ['lipAngSlider', 0, 80, 1], ['eyeSizeSlider', 2, 10, 0.5], ['hookSizeSlider', 1, 6, 0.5],
   ['weightSlider', 0.5, 100, 0.5], ['weightPosSlider', 5, 95, 1], ['weightDiaSlider', 1, 30, 0.5]];
 const OPS = ['drag', 'drag', 'dragPart', 'dragWeight', 'add', 'del', 'sym', 'slider', 'slider', 'slider', 'pts', 'lip', 'prop', 'part', 'weight', 'sync', 'preset', 'undo', 'reset'];
