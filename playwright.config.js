@@ -3,6 +3,7 @@ const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: 'tests',
+  globalSetup: './tools/csp-hash.js', // the page cannot start with a stale script hash: say so before any test
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0, // the tests are deterministic: a failure is a real failure

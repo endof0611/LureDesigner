@@ -120,7 +120,7 @@ test('SVG export: real size in mm, hairlines, well-formed for every preset', asy
 test('the saved SVG file is named by the design code', async ({ page }) => {
   await page.evaluate(() => { applyPreset('biggame', 'popper'); exportSVG(); });
   const code = await page.evaluate(() => designCode());
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button[onclick="dlSVG()"]')]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-click="dlSVG"]')]);
   expect(dl.suggestedFilename()).toBe(code.replace(/\//g, '_') + '.svg');
   expect(dl.suggestedFilename()).toMatch(/^BG008_[A-Z]+_L165_/);
 });

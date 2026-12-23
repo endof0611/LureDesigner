@@ -47,13 +47,13 @@ test('under the deployed headers the app runs with nothing logged, and print and
 
   // Print: the print button fills the print area and opens the browser's print
   await page.evaluate(() => { window._printed = 0; window.print = () => { window._printed++; }; window.alert = () => {}; });
-  await page.click('button[onclick="printLure()"]');
+  await page.click('[data-click="printLure"]');
   expect(await page.evaluate(() => [window._printed, /<svg/.test(document.getElementById('printArea').innerHTML)])).toEqual([1, true]);
 
   // Copy: the SVG export's copy button puts the SVG on the clipboard
   await page.click('.header-actions .btn-accent');
-  await page.click('button[onclick="copyExport(this)"]');
-  await expect(page.locator('button[onclick="copyExport(this)"]')).toHaveText('✅ 복사됨');
+  await page.click('[data-click="copyExport"]');
+  await expect(page.locator('[data-click="copyExport"]')).toHaveText('✅ 복사됨');
   const [copied, shown] = await page.evaluate(async () => [await navigator.clipboard.readText(), document.getElementById('exportContent').value]);
   expect(copied).toBe(shown);
   expect(copied.startsWith('<svg')).toBe(true);

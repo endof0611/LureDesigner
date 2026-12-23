@@ -9,5 +9,8 @@
   "assets": { "directory": "." },
   // Preview settings: `wrangler preview` refuses to run without this block. Empty, as this Worker has no variables or
   // bindings to set for a Preview (assets and the compatibility date stay at the top level)
-  "previews": {}
+  "previews": {},
+  // Before a deploy or a Preview: stop if the script hash in index.html's policy is stale. That page would be dead;
+  // this way the site stays on the version before
+  "build": { "command": "node tools/csp-hash.js --check" }
 }
