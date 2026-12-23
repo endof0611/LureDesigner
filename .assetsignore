@@ -1,0 +1,3 @@
+# Files wrangler.jsonc publishes from the repository root (gitignore syntax): index.html only
+*
+!index.html

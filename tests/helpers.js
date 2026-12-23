@@ -1,5 +1,5 @@
 // Shared setup for the browser tests: every test opens index.html in a fresh page, and fails if the page
-// threw an uncaught error at any point.
+// threw an uncaught error or broke its Content-Security-Policy (the browser logs a refused load or script) at any point.
 const path = require('path');
 const { pathToFileURL } = require('url');
 const base = require('@playwright/test');
@@ -8,12 +8,14 @@ const APP = pathToFileURL(path.join(__dirname, '..', 'index.html')).href;
 
 const test = base.test.extend({
   page: async ({ page }, use) => {
-    const errors = [];
+    const errors = [], csp = [];
     page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error' && /Content Security Policy/.test(m.text())) csp.push(m.text()); });
     await page.goto(APP);
     await page.waitForFunction(() => typeof lastPhys !== 'undefined' && lastPhys);
     await use(page);
     base.expect(errors, 'uncaught page errors').toEqual([]);
+    base.expect(csp, 'Content-Security-Policy violations').toEqual([]);
   },
 });
 

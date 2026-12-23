@@ -2,12 +2,15 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
+<!-- Everything is in this one file: the page may run its own inline script and styles and load nothing else (no
+     outside script, frame, font, image or connection), so injected markup could neither pull in code nor send data out -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>미노우 루어 디자이너 - 듀얼 뷰</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
   :root{--bg:#0a0e17;--surface:#111827;--surface2:#1a2235;--border:#2a3555;--accent:#22d3ee;--accent2:#06b6d4;--accent-glow:rgba(34,211,238,0.15);--text:#e2e8f0;--text-dim:#64748b;--side-color:#22d3ee;--top-color:#a78bfa}
-  html,body{height:100%;overflow:hidden;-webkit-overflow-scrolling:touch}
+  html,body{height:100%;overflow:hidden}
   body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);height:100dvh;overflow:hidden;display:flex;flex-direction:column;position:fixed;width:100%}
   .header{display:flex;align-items:center;justify-content:space-between;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--border);z-index:10}
   .logo{display:flex;align-items:center;gap:10px;font-family:'SF Mono',SFMono-Regular,'Courier New',monospace;font-weight:700;font-size:16px}
@@ -122,7 +125,7 @@
 
 
   /* Action preview dialog */
-  .anim-dlg{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;width:90vw;max-width:700px;max-height:94vh;overflow-y:auto;display:flex;flex-direction:column;-webkit-overflow-scrolling:touch}
+  .anim-dlg{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;width:90vw;max-width:700px;max-height:94vh;overflow-y:auto;display:flex;flex-direction:column}
   .anim-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
   .anim-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
   .anim-lbl{font-size:11px;color:var(--text-dim)}
@@ -787,6 +790,7 @@ function applyPreset(cat, key) {
   resetView();
 }
 function loadPreset(cat, key) {
+  finishDrag();
   // The preset already loaded and unchanged: nothing to reload, so no undo step (just fit the view again)
   if(cat===currentPreset.cat && key===currentPreset.key && asLoaded()) resetView();
   else { saveH(); applyPreset(cat,key); }
@@ -858,6 +862,7 @@ function afterStateReplaced() {
   updatePartCounts(); updatePtsSliders(); syncWeightUI(); syncSlidersFromPoints(); render();
 }
 function undoAction() {
+  finishDrag();
   if(!undoStack.length)return;
   const h=undoStack.pop();
   sidePts=h.s; topPts=h.t; eyes=h.e; hooks=h.h; lineEyes=h.l; weights=h.w; selWeight=h.ws;
@@ -866,7 +871,7 @@ function undoAction() {
   if(presetChanged){ resetView(); calibClear(); }
 }
 // Back to the selected preset. Already as loaded: nothing to reset, so no undo step (just fit the view again)
-function resetShape() { if(asLoaded()){ resetView(); return; } saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
+function resetShape() { finishDrag(); if(asLoaded()){ resetView(); return; } saveH(); applyPreset(currentPreset.cat, currentPreset.key); }
 
 function setTool(t) { tool=t; document.querySelectorAll('.tool-btn').forEach(b=>b.classList.remove('active')); const e=document.getElementById('tool'+t.charAt(0).toUpperCase()+t.slice(1)); if(e)e.classList.add('active'); }
 
@@ -876,9 +881,8 @@ function zoomAll(f) { viewZoom=Math.max(0.3,Math.min(8,viewZoom*f)); render(true
 function zoomAt(view, x, y, z) {
   z=Math.max(0.3,Math.min(8,z)); if(z===viewZoom) return;
   const e={clientX:x, clientY:y}, q=localPos(e,view), pos=getPos(e,view), o=viewOrigin(view);
-  const noseX=layoutNoseX!==null?layoutNoseX:Math.max(xRange(sidePts).mx,xRange(topPts).mx);
   viewZoom=z;
-  sidePan.x=topPan.x=pos.x-q.x*z-o.w*0.65+noseX*z;
+  sidePan.x=topPan.x=pos.x-q.x*z-o.w*0.65+layoutNose()*z;
   (view==='side'?sidePan:topPan).y=pos.y-q.y*z-o.h/2;
   render(true);
 }
@@ -932,7 +936,7 @@ function resample(old, nc) {
 
 function changePts(view, n) {
   n=parseInt(n); if(n===viewPts(view).length)return;
-  saveH();
+  finishDrag(); saveH();
   if(view==='side') sidePts=resample(sidePts,n); else topPts=resample(topPts,n);
   applySym(); syncSlidersFromPoints(); render();
 }
@@ -1017,7 +1021,8 @@ function scaleTopWidth(v) {
 // Length × height × width (mm) of the drawn outline
 function lureSize() { const s=drawnRange('side'), t=drawnRange('top'); return [s.x.mx-s.x.mn, s.y.mx-s.y.mn, t.y.mx-t.y.mn]; }
 // From the outline itself: the sliders clamp to their ranges (e.g. length 40-266 mm, the longest that prints 1:1 on A4)
-function updateSizeInfo() { document.getElementById('sizeInfo').textContent=lureSize().map(Math.round).join(' × ')+' mm'; drawSection(); }
+// (the cross-section preview is drawn at the height : width ratio, which the size may have changed)
+function updateSizeInfo(size=lureSize()) { document.getElementById('sizeInfo').textContent=size.map(Math.round).join(' × ')+' mm'; drawSection(); }
 
 // Force both views to have identical X range (length):
 // scale the shorter one to match (anchored at its nose), then align the noses
@@ -1054,8 +1059,7 @@ function syncSlidersFromPoints() {
   // of the slider moves on from the real size instead of jumping to the range's end (295 → 265 mm)
   const set=(id,v)=>{v=Math.round(v);const s=document.getElementById(id+'Slider');fitRange(s,v);s.value=v;document.getElementById(id+'Val').textContent=v;};
   set('len',L); set('sideH',H); set('topW',W);
-  document.getElementById('sizeInfo').textContent=[L,H,W].map(Math.round).join(' × ')+' mm';
-  drawSection(); // the cross-section preview is drawn at the height : width ratio, which a drag may have changed
+  updateSizeInfo([L,H,W]);
 }
 
 // === PARTS MANAGEMENT ===
@@ -1082,7 +1086,7 @@ function addPart(type) {
 function removePart(type) {
   const arr=type==='eye'?eyes:type==='hook'?hooks:lineEyes;
   if(!arr.length) return; // nothing to remove: no undo step, preset not marked modified
-  saveH();
+  finishDrag(); saveH();
   arr.pop();
   selectedPart=null;
   updatePartCounts();
@@ -1213,13 +1217,14 @@ function doRender() {
   document.getElementById('statusInfo').textContent=presetName()+' | 측면: '+sidePts.length+'pt'+(ss?' (대칭)':'')+' | 상면: '+topPts.length+'pt'+(st?' (대칭)':'');
 }
 
+// X of the nose the views are laid out by: the frontmost point of either view, frozen while a point is dragged
+function layoutNose() { return layoutNoseX!==null?layoutNoseX:Math.max(xRange(sidePts).mx,xRange(topPts).mx); }
 // Screen placement of a view: nose (max X across both views) sits at 65% of the canvas width
 function viewOrigin(view) {
   const cont=document.getElementById(view==='side'?'sideCont':'topCont');
   const w=cont.clientWidth, h=cont.clientHeight;
   const pan=view==='side'?sidePan:topPan;
-  const noseX=layoutNoseX!==null?layoutNoseX:Math.max(xRange(sidePts).mx,xRange(topPts).mx);
-  return {w, h, cx:w*0.65+pan.x-noseX*viewZoom, cy:h/2+pan.y};
+  return {w, h, cx:w*0.65+pan.x-layoutNose()*viewZoom, cy:h/2+pan.y};
 }
 
 function renderView(which) {
@@ -1410,16 +1415,14 @@ function setupEvents() {
     // checkbox has no undo of its own, so Ctrl / Cmd+Z and Esc still act on the design with one focused
     const typing=e.target.matches && e.target.matches('textarea,select,input:not([type=range]):not([type=checkbox])');
     if(typing) return;
-    // A drag on the canvas still under way is finished first, so the undo or the deletion applies to the
-    // finished edit: mid-drag the undo swapped the lure out from under the drag (which went on into the
-    // restored lure, unrecorded, or threw on a point or part that was no longer there)
-    const endCanvasDrag=()=>{ if(dragType!==null||isPan) onUp(); };
-    if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && (e.key==='z'||e.key==='Z')){ e.preventDefault(); endCanvasDrag(); undoAction(); return; }
+    // A drag on the canvas still under way is finished first (finishDrag), so the undo or the deletion applies to
+    // the finished edit
+    if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && (e.key==='z'||e.key==='Z')){ e.preventDefault(); undoAction(); return; }
     if(e.key==='Escape') { document.getElementById('syncMenu').style.display='none'; selectedPart=null; render(true); return; } // also closes the size-sync menu
     if(e.target.matches && e.target.matches('input')) return; // other keys belong to the focused control
     if(e.key==='Delete'||e.key==='Backspace'){
       if(selectedPart){
-        endCanvasDrag(); saveH();
+        finishDrag(); saveH();
         if(selectedPart.type==='eye') eyes.splice(selectedPart.idx,1);
         else if(selectedPart.type==='hook') hooks.splice(selectedPart.idx,1);
         else if(selectedPart.type==='lineEye') lineEyes.splice(selectedPart.idx,1);
@@ -1494,7 +1497,7 @@ function onDown(e,view) {
     }
     if(ci>=0){
       startDrag(e); dragView=view; dragType='point'; dragIdx=ci; selectedPart=null;
-      layoutNoseX=Math.max(xRange(sidePts).mx,xRange(topPts).mx);
+      layoutNoseX=layoutNose();
       render(true);
     } else if(onWeight>=0){
       startDrag(e); dragView=view; dragType='weight'; dragWeightIdx=onWeight; selWeight=onWeight; selectedPart=null; syncWeightUI();
@@ -1620,6 +1623,11 @@ function onUp(){
   if(moved){ syncSlidersFromPoints(); render(); }
   else if(drag) render(true); // a click: nothing changed, only redraw without the drag state (G/B markers return)
 }
+// A canvas drag (or pan) still under way is finished before an edit that replaces the lure or removes what the drag
+// holds by index: an undo, a preset, a reset, the point count, removing a part or a weight. These come from the
+// keyboard, or on a tablet from a second finger on a button while the first still drags. Left running, the drag
+// went on into the restored lure unrecorded, or threw on every move once its point, part or weight was gone.
+function finishDrag() { if(dragType!==null||isPan) onUp(); }
 
 // === EXPORT ===
 // One valid SVG document: side view (body, weights, lip, parts) above the top view, in mm. M = margin, sw = outline width (mm)
@@ -2115,7 +2123,7 @@ function addWeight() {
 }
 function removeWeight() {
   if(!weights.length) return;
-  saveH();
+  finishDrag(); saveH();
   weights.splice(selWeight,1); syncWeightUI(); render();
 }
 
@@ -2248,11 +2256,13 @@ function actionText(a, tech) {
 const CAL_KEY='lureDesigner.calib';
 const CAL_NAMES={lipDepth:'립 잠행 깊이', pencilDive:'펜슬 저크 잠수', sink:'침강·부상 속도', wobble:'워블 주기', cast:'비거리'};
 let calib={on:true, samples:[]};
+// Stored data is checked against the program's own tables by own keys: 'toString' or '__proto__' is "in" every object
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 // A stored record as calibAdd writes it. Anything else (edited by hand, another program) is dropped on load:
 // the panel would fail on it, and with the panel open that stopped the editor from redrawing.
 function calibSampleOk(x){
   const num=v=>typeof v==='number'&&isFinite(v), opt=v=>v===null||v===undefined||num(v), obj=v=>!!v&&typeof v==='object';
-  return obj(x) && num(x.t) && typeof x.label==='string' && obj(x.r) && Object.keys(x.r).every(k=>k in CAL_NAMES && num(x.r[k]) && x.r[k]>0)
+  return obj(x) && num(x.t) && typeof x.label==='string' && obj(x.r) && Object.keys(x.r).every(k=>own(CAL_NAMES,k) && num(x.r[k]) && x.r[k]>0)
     && obj(x.m) && opt(x.m.M) && opt(x.m.P) && obj(x.p) && num(x.p.M) && opt(x.p.pitch);
 }
 try{ const c=JSON.parse(localStorage.getItem(CAL_KEY)); if(c && Array.isArray(c.samples)) calib={on:c.on!==false, samples:c.samples.filter(calibSampleOk)}; }catch(e){}
@@ -2301,7 +2311,7 @@ function calibUI(){
   set('calibList',calib.samples.map((x,i)=>{
     const d=new Date(x.t), items=[];
     if(x.m.M) items.push('무게 '+x.p.M.toFixed(1)+'→'+x.m.M+'g');
-    if(!isNaN(x.m.P)&&x.m.P!==null) items.push('자세 '+(x.p.pitch===null?'-':x.p.pitch.toFixed(0))+'→'+x.m.P+'°');
+    if(x.m.P!=null) items.push('자세 '+(x.p.pitch==null?'-':x.p.pitch.toFixed(0))+'→'+x.m.P+'°'); // (null or left out: none)
     for(const k in x.r) items.push(CAL_NAMES[k]+' ×'+x.r[k].toFixed(2));
     return '<div class="calib-row"><span><b>'+x.label.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</b> · '+(d.getMonth()+1)+'/'+d.getDate()+'<br>'+items.join(' · ')+'</span><button title="삭제" onclick="calibDel('+i+')">✕</button></div>';
   }).join(''));
@@ -2697,11 +2707,17 @@ function animStoreRef(){
     else localStorage.removeItem(REF_KEY);
   }catch(e){}
 }
+// A stored reference as animSaveRef writes it: anything else is dropped (its trajectory is drawn every frame, where a
+// broken point stopped the preview). Saved parameters holding anything but numbers, flags and the lure type run no
+// ghost: the stored trajectory alone is drawn, as for an older save.
 function animLoadRef(){
   try{
-    const r=JSON.parse(localStorage.getItem(REF_KEY));
-    if(r && Array.isArray(r.pts) && Array.isArray(r.ser) && LURE_TYPES[r.type] && TECH_NAMES[r.tech] && isFinite(r.maxD)){
-      if(!(r.a && typeof r.a==='object' && r.a.type===r.type && r.opt && isFinite(r.opt.power) && isFinite(r.opt.pause))){ delete r.a; delete r.opt; } // older save: trajectory only
+    const r=JSON.parse(localStorage.getItem(REF_KEY)), num=v=>typeof v==='number'&&isFinite(v), obj=v=>!!v&&typeof v==='object';
+    const pt=p=>obj(p)&&num(p.x)&&num(p.d)&&num(p.lat), se=p=>obj(p)&&num(p.t)&&num(p.d)&&num(p.v)&&num(p.p);
+    if(obj(r) && Array.isArray(r.pts) && r.pts.every(pt) && Array.isArray(r.ser) && r.ser.every(se) && own(LURE_TYPES,r.type) && own(TECH_NAMES,r.tech) && num(r.maxD)){
+      const aOk=obj(r.a) && r.a.type===r.type && Object.keys(r.a).every(k=>k==='type'||num(r.a[k])||typeof r.a[k]==='boolean');
+      if(!(aOk && obj(r.opt) && num(r.opt.power) && num(r.opt.pause))){ delete r.a; delete r.opt; } // older save: trajectory only
+      if(!num(r.saved)) delete r.saved;
       animRef=r;
     }
   }catch(e){}
@@ -2796,7 +2812,7 @@ function newSim(a,tech,live,opt){
 function animSimulate(a,tech,opt,secs){
   const s=newSim(a,tech,false,opt), pts=[], dt=1/120, N=Math.round(secs/dt);
   for(let i=0;i<N;i++){ animStep(s,a,tech,dt,opt); if(i%6===0) pts.push({x:s.x, d:s.d, lat:s.lat}); }
-  return {pts, ser:s.ser, maxD:s.maxD, peakV:s.peakV, avgV:s.x/secs, secs};
+  return {pts, ser:s.ser, maxD:s.maxD, peakV:s.peakV, avgV:s.x/secs};
 }
 
 function animLoop(ts){

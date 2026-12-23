@@ -1,0 +1,13 @@
+// Cloudflare Workers deployment (https://luredesigner.endof0611.workers.dev/): Workers Builds deploys main with
+// `npx wrangler deploy`, and builds every other branch (a pull request) as a Preview with `npx wrangler preview`.
+// Static assets only; .assetsignore keeps everything but index.html out of the upload, so the tests, README and
+// package files in the repository root are not served.
+{
+  "name": "luredesigner",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": "." },
+  // Preview settings: `wrangler preview` refuses to run without this block. Empty, as this Worker has no variables or
+  // bindings to set for a Preview (assets and the compatibility date stay at the top level)
+  "previews": {}
+}
