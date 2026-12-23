@@ -168,7 +168,7 @@ test('"(수정됨)" follows the lure, not the edits', async ({ page }) => {
   expect(await page.evaluate(() => [weights[0].pos, undoStack.length, document.getElementById('weightNote').textContent.includes('멈춤')])).toEqual([pos, 0, true]);
 });
 
-for (const [what, button] of [['the loaded preset', '.preset-btn.active'], ['"초기화"', 'button[onclick="resetShape()"]']]) {
+for (const [what, button] of [['the loaded preset', '.preset-btn.active'], ['"초기화"', '[data-click="resetShape"]']]) {
   test(`clicking ${what}: nothing when unchanged, a reset (with undo) after edits`, async ({ page }) => {
     await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; });
     await page.evaluate(b => document.querySelector(b).click(), button);

@@ -398,9 +398,9 @@
 | 입력 지원 | Pointer Events API (마우스, 터치, Apple Pencil, 핀치 줌) |
 | 반응형 | 768px 이하 모바일(359px 이하는 로고 글자 숨김), 769~1024px 태블릿, 1025px 이상 데스크톱 |
 | 저장 | 브라우저 localStorage: 액션 미리보기 기준, 실측 보정 기록. 불러올 때 저장한 형식 그대로인지 검사해 아니면 버림. 작업 중인 설계는 저장하지 않음(새로고침하면 MN001부터, 수정한 상태면 나가기 전에 확인) |
-| 보안 | 외부 리소스 없음. 콘텐츠 보안 정책(CSP 메타 태그)으로 파일 안의 스크립트·스타일만 허용하고 외부 스크립트·이미지·글꼴·프레임·네트워크 요청은 모두 차단. 배포 사이트는 `_headers`로 HTTP 보안 헤더도 보냄: 다른 사이트의 프레임 안에 표시 금지(`frame-ancestors 'none'`, `X-Frame-Options`), MIME 추측 금지(`nosniff`), 리퍼러 안 보냄, 쓰지 않는 기기 기능(카메라·마이크·위치 등) 차단, 창 간 연결 차단(`Cross-Origin-Opener-Policy`) |
+| 보안 | 외부 리소스 없음. 콘텐츠 보안 정책(CSP 메타 태그)으로 이 파일의 스크립트 하나(SHA-256 해시로 지정)와 파일 안의 스타일만 허용하고, 다른 인라인 스크립트·`onclick` 같은 인라인 핸들러와 외부 스크립트·이미지·글꼴·프레임·네트워크 요청은 모두 차단. **스크립트를 고치면 `npm run csp`로 해시를 갱신해야 함**(안 하면 브라우저가 스크립트를 실행하지 않음. 테스트와 배포가 먼저 검사해 멈춤). 버튼·슬라이더는 `data-click="이름:인자"`로 동작 이름만 적고 스크립트의 `ACTIONS` 표가 연결함. 배포 사이트는 `_headers`로 HTTP 보안 헤더도 보냄: 다른 사이트의 프레임 안에 표시 금지(`frame-ancestors 'none'`, `X-Frame-Options`), MIME 추측 금지(`nosniff`), 리퍼러 안 보냄, 쓰지 않는 기기 기능(카메라·마이크·위치 등) 차단, 창 간 연결 차단(`Cross-Origin-Opener-Policy`) |
 | 상태 | 설계값(밀도·무게·단면·립·파츠 크기·곡선 부드러움·립/대칭/비율 유지)은 `design`, 화면 설정(리트리브 속도·컨트롤 포인트·G/B 표시)은 `viewSet` 객체에 있음. 사이드바 컨트롤은 이 값을 보여 주고 사용자의 변경을 전달만 함 |
 | 히스토리 | 최대 40단계 실행취소 |
 | 그리기 | 변경은 한 프레임에 한 번 반영. 점·파츠 드래그 중에는 물리 계산을 건너뛰고, 밀도·무게·단면·리트리브 속도처럼 그림이 바뀌지 않는 값은 물리 계산만 다시 함 (G/B 표시가 켜져 있으면 뷰도) |
 | 테스트 | Playwright(Chromium) 회귀 테스트 `tests/`, `npm test`로 실행. PR과 `main` 푸시마다 GitHub Actions에서 자동 실행 ([tests/README.md](tests/README.md)) |
-| 배포 | `main`에 머지되면 Cloudflare Workers Builds가 https://luredesigner.endof0611.workers.dev/ 에 자동 배포 (`wrangler.jsonc`). 공개되는 파일은 `index.html` 하나뿐이고 README·테스트·package 파일 등 나머지는 `.assetsignore`로 제외. 배포 결과는 GitHub 커밋의 `Workers Builds: luredesigner` 체크로 확인. PR(다른 브랜치)은 `npx wrangler preview`로 미리보기 주소에 올라가며, 이를 위해 `wrangler.jsonc`에 빈 `previews` 블록이 있음 |
+| 배포 | `main`에 머지되면 Cloudflare Workers Builds가 https://luredesigner.endof0611.workers.dev/ 에 자동 배포 (`wrangler.jsonc`). 공개되는 파일은 `index.html` 하나뿐이고 README·테스트·package 파일 등 나머지는 `.assetsignore`로 제외. 배포 결과는 GitHub 커밋의 `Workers Builds: luredesigner` 체크로 확인. PR(다른 브랜치)은 `npx wrangler preview`로 미리보기 주소에 올라가며, 이를 위해 `wrangler.jsonc`에 빈 `previews` 블록이 있음. 배포 전에 스크립트 해시를 검사해(`tools/csp-hash.js --check`), 맞지 않으면 배포하지 않고 이전 버전을 유지 |
