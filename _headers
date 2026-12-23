@@ -1,0 +1,16 @@
+# HTTP response headers for the deployed site (Workers static assets read this file from the assets directory and
+# apply it; the file itself is never uploaded or served, whatever .assetsignore says).
+# The page's Content-Security-Policy is the <meta> tag in index.html, so it also holds when the file is opened from
+# disk. Here is only what a <meta> tag cannot set. HTTPS needs no header: every .dev domain is HSTS-preloaded.
+/*
+  # No other site may show this page inside a frame and trick clicks onto it (X-Frame-Options for older browsers)
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+  # The browser takes the page as the type Cloudflare declares and never guesses another
+  X-Content-Type-Options: nosniff
+  # A link that leaves the page does not tell the other site where it came from
+  Referrer-Policy: no-referrer
+  # Device features the app never uses: refused outright, so nothing on the page can ask for them
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), display-capture=()
+  # A window that opened this page, or that it opens, gets no handle to it
+  Cross-Origin-Opener-Policy: same-origin
