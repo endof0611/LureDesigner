@@ -254,6 +254,31 @@ test('Delete during a part drag finishes the move, then removes the part (both u
   expect(await page.evaluate(() => JSON.stringify(eyes))).toBe(start);
 });
 
+// On a tablet a second finger can reach a button while the first still drags
+test('a button that replaces the lure or removes what is dragged finishes the drag first, as the keys do', async ({ page }) => {
+  const drag = async (xy, act) => {
+    await page.mouse.move(xy.x, xy.y); await page.mouse.down(); await page.mouse.move(xy.x - 20, xy.y + 10, { steps: 3 });
+    await page.evaluate(act);
+    await page.mouse.move(xy.x - 40, xy.y + 20, { steps: 3 }); await page.mouse.up(); await frames(page);
+  };
+  const fresh = async () => { await page.evaluate(() => { applyPreset('seabass', 'minnow'); undoStack = []; }); await frames(page); };
+  // the undo button: the drag's own step is undone and moving on edits nothing (no change left without an undo step)
+  await fresh();
+  const before = await state(page);
+  await drag(await pointOf(page, 'side', 5), () => undoAction());
+  expect([await state(page), await page.evaluate(() => [undoStack.length, isModified()])]).toEqual([before, [0, false]]);
+  // the dragged weight, eye or point removed (each threw on every move after it): the drag and the removal are two steps
+  for (const [xy, act] of [[weightXY, () => removeWeight()], [eyeXY, () => removePart('eye')], [p => pointOf(p, 'side', 20), () => changePts('side', 8)]]) {
+    await fresh();
+    await drag(await xy(page), act);
+    expect(await page.evaluate(() => [undoStack.length, dragType, isPan])).toEqual([2, null, false]);
+  }
+  // another preset picked mid-drag: the drag doesn't carry on into it
+  await fresh();
+  await drag(await pointOf(page, 'side', 5), () => loadPreset('etc', 'crank'));
+  expect(await page.evaluate(() => [currentPreset.key, undoStack.length, isModified()])).toEqual(['crank', 2, false]);
+});
+
 test('the height and width sliders refit the view when the lure no longer fits', async ({ page }) => {
   const fits = view => page.evaluate(view => {
     const c = document.getElementById(view + 'Cont'), o = viewOrigin(view), y = yRange(viewPts(view));

@@ -68,6 +68,16 @@ test('malformed stored records are dropped and the editor keeps redrawing', asyn
   expect(await page.evaluate(() => document.getElementById('calibList').innerHTML)).toContain('&lt;b&gt;z');
 });
 
+test('stored records: only the calibration\'s own items count, and a posture saved without its prediction still lists', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('lureDesigner.calib', JSON.stringify({ on: true, samples: [
+    { t: 1, label: 'inherited', r: { toString: 1.1 }, m: {}, p: { M: 10 } },
+    { t: 2, label: 'no prediction', r: {}, m: { M: null, P: -20 }, p: { M: 10 } }] })));
+  await page.reload(); await page.waitForFunction(() => typeof lastPhys !== 'undefined' && lastPhys);
+  expect(await page.evaluate(() => calib.samples.map(x => x.label))).toEqual(['no prediction']);
+  await openPanel(page);                                // threw on the missing predicted posture
+  expect(await page.textContent('#calibList')).toContain('자세 -→-20°');
+});
+
 test('an error inside the physics step is logged but the views are still drawn', async ({ page }) => {
   const logged = [];
   page.on('console', m => { if (m.type() === 'error') logged.push(m.text()); });

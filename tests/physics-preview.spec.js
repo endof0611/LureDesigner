@@ -63,6 +63,25 @@ test('the saved reference keeps running next to the preview (past 24 s, after a 
   expect(after.apart).toBeGreaterThan(0.5);   // the changed design moves differently from the saved one
 });
 
+test('a stored reference not as saved is dropped; parameters that are not all numbers run no ghost', async ({ page }) => {
+  const load = async ref => {
+    await page.evaluate(r => localStorage.setItem('lureDesigner.animRef', JSON.stringify(r)), ref);
+    await page.reload(); await page.waitForFunction(() => typeof lastPhys !== 'undefined' && lastPhys);
+    return page.evaluate(() => animRef && { a: 'a' in animRef, saved: 'saved' in animRef });
+  };
+  const type = await page.evaluate(() => lastPhys.act.type);
+  const good = { type, tech: 'retrieve', pts: [{ x: 0, d: 0, lat: 0 }, { x: 0.5, d: 0.2, lat: 0 }], ser: [{ t: 0, d: 0, v: 0, p: 0 }], maxD: 0.3 };
+  expect(await load({ ...good, type: 'constructor' })).toBe(null);   // inherited names passed as a lure type / technique
+  expect(await load({ ...good, tech: 'toString' })).toBe(null);
+  expect(await load({ ...good, pts: [null] })).toBe(null);            // stopped the preview on the first frame
+  expect(await load({ ...good, ser: [{ t: 0 }] })).toBe(null);
+  expect(await load({ ...good, a: { type, rodV: 'fast' }, opt: { power: 1, pause: 1 }, saved: 'x' })).toEqual({ a: false, saved: false });
+  // that trajectory-only reference is drawn next to the preview
+  await page.evaluate(() => { animTech = 'retrieve'; toggleAnimation(); });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => { const ok = animRefOk() && !animGhost; closeAnimation(); return ok; })).toBe(true);
+});
+
 test('preview drawing: rings and splashes at the head, lip and eye at their real sizes', async ({ page }) => {
   const r = await page.evaluate(() => {
     const head = s => 340 + Math.cos(s.pitch * Math.PI / 180) * Math.max(0.3, Math.cos(s.yaw * Math.PI / 180)) * (xRange(sidePts).mx - lastPhys.cg.x) * animLureScale();
