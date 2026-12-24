@@ -5,7 +5,7 @@
 <!-- Everything is in this one file: the page may run its one script, named here by its hash, and use its own styles, and
      load nothing else (no outside script, frame, font, image or connection). Injected markup could neither run code (no
      other script, no onclick="…") nor send data out. After a change to the script run "npm run csp": it writes the hash -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tcj64TmgOW2SssX8VrPlhFqQpAUkptYp6tqojMM5Cng='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1zCqYLbQ+C7GNFJv3SP9d5cUfWtklQLA10O+6rutfmc='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>미노우 루어 디자이너 - 듀얼 뷰</title>
 <style>
@@ -526,6 +526,8 @@ let selWeight = 0; // weight edited by the sidebar sliders
 // (nose, upper profile, lower profile back, nose: 2·T.length+2 points):
 // up/lo = height above/below the centre line, hw = half width (mm). Optional nose: station of the nose
 // tip (> 0 recesses it behind the face, e.g. a popper cup), noseY: nose height offset.
+// Optional Tlo / Thw: own stations for lo / hw (as many as T, at least 11), to put points close to corners that only one
+// profile has.
 // Optional eyeY / eyeR: the eye's height and radius (default: from the head's height at eyeT). lineEye 'axis': on the
 // centre line at the nose tip, for a nose off that line.
 // Each preset also sets lip, material and parts so it can be edited from a complete starting point.
@@ -535,9 +537,9 @@ let selWeight = 0; // weight edited by the sidebar sliders
 // so total mass, buoyancy class and rest posture match the ellipse versions.
 const PRESET_T=[0.03,0.10,0.22,0.40,0.60,0.80,1.0];
 const LIP_DEFAULT={len:30, ang:35}; // the lip a lipless preset gets when it is switched on (mm, °)
-// MN004 / MN005: the same stations and top view
-const SLOW_S_T=[0.004,0.015,0.04,0.083,0.13,0.2,0.28,0.38,0.5,0.62,0.74,0.86,0.95,1.0];
-const SLOW_S_HW=[1.8,3.3,4.8,5.7,6.3,6.8,7,7.1,6.9,6.3,5.1,3.6,2.5,1.9];
+// MN004 / MN005: the same top view
+const SLOW_S_TW=[0.004,0.02,0.048,0.122,0.199,0.324,0.457,0.558,0.647,0.744,0.918,0.977,0.995,0.999];
+const SLOW_S_HW=[1.86,3.72,5.08,6.24,6.81,7.06,6.97,6.66,6.09,5.09,2.81,2.29,2.11,1.62];
 const PRESETS={
   biggame:{label:'빅게임', items:{
     // Big-game plugs keep a thick, blunt tail carrying the tail hook eye (hook station 1 = tail end)
@@ -600,16 +602,23 @@ const PRESETS={
       density:1.05, weight:11, weightPos:41, hooks:[0.4,0.78], lineEye:'nose'},
     // Slow-S lipless minnows, from the 1:1 mm drawings (side, top, bottom) of a 100 mm lure with two tails, measured from
     // the through-wire axis at the line eye. The chin is the nose tip, 5.2 mm below that axis, and the face is cut
-    // straight back up to the forehead (station 0.083), so the upper profile starts below the axis. The bodies differ from
+    // straight back up to the forehead (station 0.08), so the upper profile starts below the axis.
+    // Each profile has its own stations, fitted to the drawing: close together at the forehead and tail corners keeps them sharp. The bodies differ from
     // half the length back only: MN004's tail drops, MN005's ends level. sectN is from the drawing too: its paint lines
     // seen from the side and from above give the same section points. Material and weights are not in the drawing:
     // assumed, for a slow sinker that rests level.
-    slowsbent:{name:'MN004', desc:'슬로우 S자 휜꼬리 100mm', L:100, noseY:5.2, T:SLOW_S_T, eyeT:0.133, eyeY:-1.6, eyeR:3.5,
-      up:[-4.6,-3.1,0.5,6.6,7.7,8.8,9.6,9.9,9.5,8.2,5.9,3.3,1.6,0.6], lo:[5.4,5.8,6.7,7.9,9,10,10.6,11,10.7,9.4,8,6.8,6.6,6.4],
-      hw:SLOW_S_HW, sectN:2.3, density:0.6, weight:5, weightPos:32, hooks:[0.298,1], lineEye:'axis'},
-    slowsstraight:{name:'MN005', desc:'슬로우 S자 곧은꼬리 100mm', L:100, noseY:5.2, T:SLOW_S_T, eyeT:0.133, eyeY:-1.6, eyeR:3.5,
-      up:[-4.6,-3.1,0.5,6.6,7.7,8.8,9.6,9.9,9.5,8.3,6.4,4.7,3.9,3.5], lo:[5.4,5.8,6.7,7.9,9,10,10.6,11,10.7,9.3,7.4,5.4,4.2,3.6],
-      hw:SLOW_S_HW, sectN:2.3, density:0.6, weight:5, weightPos:32, hooks:[0.298,1], lineEye:'axis'}
+    slowsbent:{name:'MN004', desc:'슬로우 S자 휜꼬리 100mm', L:100, noseY:5.2, eyeT:0.133, eyeY:-1.6, eyeR:3.5,
+      T:[0.005,0.077,0.079,0.084,0.183,0.296,0.419,0.545,0.663,0.872,0.955,0.993,0.997,0.999],
+      up:[-4.51,5.79,6.07,6.65,8.56,9.67,9.86,9.12,7.43,3.02,1.47,0.86,0.59,0.27],
+      Tlo:[0.004,0.008,0.066,0.137,0.223,0.374,0.459,0.54,0.728,0.863,0.946,0.992,0.997,0.999],
+      lo:[5.35,5.55,7.51,9.16,10.19,11.03,10.93,10.29,8.12,6.82,6.54,6.69,6.38,6.1],
+      Thw:SLOW_S_TW, hw:SLOW_S_HW, sectN:2.3, density:0.6, weight:5, weightPos:32, hooks:[0.298,1], lineEye:'axis'},
+    slowsstraight:{name:'MN005', desc:'슬로우 S자 곧은꼬리 100mm', L:100, noseY:5.2, eyeT:0.133, eyeY:-1.6, eyeR:3.5,
+      T:[0.005,0.076,0.079,0.084,0.186,0.305,0.426,0.542,0.644,0.802,0.893,0.96,0.995,1],
+      up:[-4.51,5.63,6.05,6.65,8.6,9.72,9.85,9.15,7.93,5.5,4.37,3.89,3.7,2.95],
+      Tlo:[0.004,0.029,0.076,0.134,0.207,0.351,0.444,0.536,0.638,0.717,0.915,0.994,0.998,1],
+      lo:[5.37,6.31,7.79,9.1,10.05,10.95,11,10.35,9.04,7.81,4.57,3.78,3.51,3.14],
+      Thw:SLOW_S_TW, hw:SLOW_S_HW, sectN:2.3, density:0.6, weight:5, weightPos:32, hooks:[0.298,1], lineEye:'axis'}
   }},
   etc:{label:'기타', items:{
     crank:{name:'ET001', desc:'배스 팻 바디 60mm', L:60,
@@ -760,14 +769,15 @@ function applyPreset(cat, key) {
     const S=[T[0],...DENSE_T.filter(t=>t>T[0]+0.01)]; // keep the first station (nose geometry, e.g. a popper cup)
     up=S.map(t=>pchip(T,p.up,t)); lo=S.map(t=>pchip(T,p.lo,t)); hw=S.map(t=>pchip(T,p.hw,t)); T=S;
   }
+  const Tlo=p.Tlo||T, Thw=p.Thw||T;
   const X=t=>p.L/2-t*p.L, noseX=X(p.nose||0), noseY=p.noseY||0;
   sidePts=[{x:noseX,y:noseY}]; topPts=[{x:noseX,y:0}];
-  T.forEach((t,i)=>{ sidePts.push({x:X(t),y:-up[i]}); topPts.push({x:X(t),y:-hw[i]}); });
-  for(let i=T.length-1;i>=0;i--){ sidePts.push({x:X(T[i]),y:lo[i]}); topPts.push({x:X(T[i]),y:hw[i]}); }
+  T.forEach((t,i)=>{ sidePts.push({x:X(t),y:-up[i]}); topPts.push({x:X(Thw[i]),y:-hw[i]}); });
+  for(let i=T.length-1;i>=0;i--){ sidePts.push({x:X(Tlo[i]),y:lo[i]}); topPts.push({x:X(Thw[i]),y:hw[i]}); }
   sidePts.push({x:noseX,y:noseY}); topPts.push({x:noseX,y:0});
 
   // Parts: eye on the head, hook eyes on the belly, line eye per lure type
-  const upAt=t=>presetProfile(up,t,T), loAt=t=>presetProfile(lo,t,T);
+  const upAt=t=>presetProfile(up,t,T), loAt=t=>presetProfile(lo,t,Tlo);
   const eyeT=p.eyeT||0.12, half=(upAt(eyeT)+loAt(eyeT))/2;
   eyes=[{x:X(eyeT), y:p.eyeY??(loAt(eyeT)-upAt(eyeT))/2-0.2*half}];
   // Belly hook eyes sit under the body; station 1 is a tail eye on the end face
